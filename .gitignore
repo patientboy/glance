@@ -1,0 +1,6 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+# machine-local cargo settings (e.g. a target-dir outside OneDrive)
+src-tauri/.cargo/

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Glance</title>
+  </head>
+  <body>
+    <!-- Home: tailnet machines -->
+    <section id="home" class="view">
+      <header class="topbar">
+        <div class="brand">
+          <img src="/app-icon.svg" alt="" width="26" height="26" />
+          <span>Glance</span>
+        </div>
+        <label class="search">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+          <input id="search" placeholder="Search machines" autocomplete="off" spellcheck="false" />
+        </label>
+        <button id="refresh" class="icon-btn" title="Refresh">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg>
+        </button>
+      </header>
+
+      <main class="home-main">
+        <div class="section-head">
+          <h2>Your tailnet</h2>
+          <span id="tailnet-status" class="muted"></span>
+        </div>
+        <div id="peers" class="grid"></div>
+        <div id="peers-empty" class="empty hidden"></div>
+
+        <div class="section-head manual-head"><h2>Connect to an address</h2></div>
+        <form id="manual-form" class="manual">
+          <input id="manual-host" placeholder="hostname, MagicDNS name or IP (optionally :port)" autocomplete="off" spellcheck="false" />
+          <button class="btn primary" type="submit">Connect</button>
+        </form>
+      </main>
+    </section>
+
+    <!-- Login -->
+    <dialog id="login">
+      <form id="login-form" method="dialog">
+        <div class="dlg-head">
+          <div class="dlg-icon" id="login-icon"></div>
+          <div>
+            <h3 id="login-title">Connect</h3>
+            <div id="login-sub" class="muted mono"></div>
+          </div>
+        </div>
+        <label class="field">
+          <span>macOS username</span>
+          <input id="login-user" autocomplete="off" spellcheck="false" placeholder="Short name, e.g. ben" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="login-pass" type="password" autocomplete="off" />
+        </label>
+        <div class="field">
+          <span>Picture quality</span>
+          <div class="segmented" id="quality">
+            <button type="button" data-q="sharp" title="Lossless. Best on fast connections.">Sharp</button>
+            <button type="button" data-q="balanced" title="Near-lossless, much lighter on bandwidth">Balanced</button>
+            <button type="button" data-q="smooth" title="Heavier compression for slow links">Smooth</button>
+          </div>
+        </div>
+        <label class="check">
+          <input id="login-remember" type="checkbox" />
+          <span>Remember password in Windows Credential Manager</span>
+        </label>
+        <div id="login-error" class="error hidden"></div>
+        <div class="dlg-actions">
+          <button type="button" class="btn" id="login-cancel">Cancel</button>
+          <button type="submit" class="btn primary" id="login-go">Connect</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Remote session -->
+    <section id="session" class="view hidden">
+      <div id="stage"><canvas id="screen" tabindex="0"></canvas></div>
+
+      <div id="toolbar">
+        <button class="tb-btn" id="tb-close" title="Disconnect">
+          <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
+        </button>
+        <div class="tb-title">
+          <span id="tb-name"></span>
+          <span id="tb-stats" class="muted"></span>
+        </div>
+        <div class="tb-sep"></div>
+        <button class="tb-btn toggle" id="tb-cmd" title="Left Ctrl acts as ⌘ Command (right Ctrl stays Control)">Ctrl → ⌘</button>
+        <button class="tb-btn" id="tb-scale" title="Toggle fit-to-window / actual pixels">
+          <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+          <span id="tb-scale-label">Fit</span>
+        </button>
+        <button class="tb-btn" id="tb-full" title="Full screen">
+          <svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" /></svg>
+        </button>
+      </div>
+
+      <div id="overlay" class="hidden">
+        <div class="overlay-card">
+          <div class="spinner" id="overlay-spin"></div>
+          <h3 id="overlay-title">Connecting…</h3>
+          <p id="overlay-msg" class="muted"></p>
+          <div class="overlay-actions" id="overlay-actions">
+            <button class="btn" id="overlay-back">Back</button>
+            <button class="btn primary" id="overlay-retry">Reconnect</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
