@@ -1,13 +1,39 @@
 # Glance
 
-A free, modern VNC client for Windows that reaches Macs over Tailscale.
+**A VNC client built for Tailscale.** Open it and your tailnet is already there: every
+machine, whether it's online, and whether it's running a VNC server. Pick one and you're on
+its screen. You don't type IPs, open ports or set up port forwarding.
 
-- **Tailnet discovery**: lists your machines from `tailscale status`, puts Macs first, and badges the ones with Screen Sharing (port 5900) reachable.
-- **Logs in with your macOS account** using Apple Remote Desktop auth (RFB security type 30). Classic VNC passwords also work.
-- **Fast decoding in Rust**: Tight (with JPEG), ZRLE, Hextile, CopyRect and Raw. The remote cursor is drawn locally, and frames are batched to the UI as binary.
-- **Quality presets**: Sharp (lossless), Balanced, and Smooth (for slow links).
-- **Keyboard**: with "Ctrl → ⌘" on, left Ctrl acts as Command, so Ctrl+C/V/Z/Tab behave as on Windows. Right Ctrl stays Control, Alt is Option.
-- **Clipboard sync** both ways (text). **Fit / 1:1 pixel** scaling, full screen, and passwords saved in Windows Credential Manager.
+Free, open source, and available for Windows, macOS, Android and iOS.
+
+## Why
+
+VNC and Tailscale fit together well. Tailscale gives every device a stable, private,
+encrypted address, and VNC gives you its screen. But most VNC clients predate Tailscale and
+treat it as just another network, so you copy `100.x.y.z` addresses around by hand. Glance
+starts from your tailnet instead.
+
+## Features
+
+- **Tailnet discovery.** Reads your machines from the local Tailscale client
+  (`tailscale status`). It shows who's online and probes each one for a VNC server, so you can
+  see at a glance which machines you can reach.
+- **Any VNC server on your tailnet.** Works with any standard RFB/VNC server on any OS.
+  - **macOS Screen Sharing:** log in with your macOS username and password (Apple Remote
+    Desktop auth, RFB security type 30).
+  - **TigerVNC, TightVNC, RealVNC, x11vnc, UltraVNC, etc.:** a classic VNC password or no
+    password.
+- **Saved machines.** Anything you've connected to by Tailscale IP or MagicDNS name stays
+  one tap away. That's also how the phone versions work, where discovery isn't possible.
+- **Fast decoding in Rust:** Tight (with JPEG), ZRLE, Hextile, CopyRect and Raw. The remote
+  pointer is drawn locally, and screen updates are batched to the UI as binary.
+- **Quality presets:** Sharp (lossless) for fast links, Balanced, and Smooth for slow links
+  or mobile data.
+- **Clipboard sync** both ways (text, desktop). **Fit or 1:1 pixel** scaling, full screen,
+  and passwords saved in the OS keychain (Windows Credential Manager / Apple Keychain).
+- **Keyboard mapping for Windows → Mac.** Optionally, left Ctrl acts as ⌘ Command, so
+  Ctrl+C/V/Z/Tab behave the way your hands expect.
+- **Touch controls** on phones and tablets (see below).
 
 ## Downloads
 
@@ -21,15 +47,33 @@ repo's **Actions** tab and download from **Artifacts** (you need to be signed in
 | Android | `Glance-Android` → `Glance-android.apk` | Copy to the phone and open it (allow "install unknown apps"). Each CI build uses a fresh signing key, so uninstall the old version before installing a new one. |
 | iPhone / iPad | `Glance-iOS-unsigned` → `.ipa` | Unsigned: install with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your Apple ID. With a free Apple ID the install lasts 7 days. |
 
-On phones there's no tailnet discovery: add your Mac by its Tailscale IP or MagicDNS name
-once (with the Tailscale app connected) and it's saved. Touch controls work like a
-trackpad: drag to move the pointer, tap to click, tap-then-hold to drag, two-finger tap for
-right click, two fingers to scroll, pinch to zoom. The keyboard button opens the on-screen
-keyboard plus a bar with Esc, Tab, arrows and sticky ⌘ ⌥ ⌃ ⇧.
+## Getting started
 
-## Mac setup
+1. Install [Tailscale](https://tailscale.com) on this device and on the machine you want to
+   reach, signed in to the same tailnet.
+2. Turn on a VNC server on the remote machine:
+   - **macOS:** System Settings → General → Sharing → **Screen Sharing**. Log in with your
+     macOS short username and password.
+   - **Linux:** e.g. TigerVNC (`vncserver`), x11vnc, or your desktop's built-in remote
+     desktop with VNC enabled.
+   - **Windows:** a VNC server such as TightVNC, UltraVNC or RealVNC Server.
+3. Open Glance. The machine shows up with a green **Screen Sharing** badge when its VNC port
+   (5900) is reachable. Click it and log in.
 
-System Settings → General → Sharing → **Screen Sharing** on. Then log in with your macOS short username and password.
+Use **Connect to an address** for a VNC server on another port (`host:5901`) or on a
+machine outside discovery.
+
+### On phones
+
+Phones can't run the Tailscale CLI, so there's no automatic machine list. With the Tailscale
+app connected, add a machine once by its Tailscale IP or MagicDNS name and it's saved.
+
+Touch works like a trackpad:
+- drag to move the pointer, tap to click, and tap then hold to drag
+- two-finger tap to right-click, two fingers to scroll, and pinch to zoom
+
+The keyboard button opens the on-screen keyboard plus a bar with Esc, Tab, arrows and sticky
+⌘ ⌥ ⌃ ⇧.
 
 ## Develop
 
@@ -40,7 +84,9 @@ npm run tauri build    # installer → <target>/release/bundle/nsis
 cd src-tauri; cargo test
 ```
 
-Tip: if the project lives in OneDrive or Dropbox, point Rust's build output elsewhere so it doesn't sync gigabytes of build files. Create `src-tauri/.cargo/config.toml` (git-ignored) with:
+Tip: if the project lives in OneDrive or Dropbox, point Rust's build output elsewhere so it
+doesn't sync gigabytes of build files. Create `src-tauri/.cargo/config.toml` (git-ignored)
+with:
 
 ```toml
 [build]
@@ -49,6 +95,8 @@ target-dir = "C:/somewhere/outside/onedrive/glance"
 
 ## Layout
 
-- `src-tauri/src/rfb/`: RFB protocol (`mod.rs` session/handshake/update loop, `auth.rs` VNC + ARD, `decode.rs` ZRLE/Tight/JPEG, `batch.rs` binary UI event format)
-- `src-tauri/src/tailscale.rs`: peer discovery
-- `src/main.ts`: UI, canvas rendering, mouse/keyboard; `src/keys.ts`: keysym mapping
+- `src-tauri/src/tailscale.rs`: tailnet discovery
+- `src-tauri/src/rfb/`: RFB/VNC protocol (`mod.rs` session/handshake/update loop, `auth.rs`
+  VNC + Apple auth, `decode.rs` ZRLE/Tight/JPEG, `batch.rs` binary UI event format)
+- `src/main.ts`: UI, canvas rendering, mouse/keyboard; `src/keys.ts`: keysym mapping;
+  `src/touch.ts` and `src/softkbd.ts`: phone controls

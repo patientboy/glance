@@ -1,7 +1,7 @@
 [package]
 name = "glance"
 version = "0.1.0"
-description = "A modern, free VNC client for reaching Macs over Tailscale"
+description = "A VNC client built for Tailscale"
 edition = "2021"
 
 [lib]
