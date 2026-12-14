@@ -23,14 +23,21 @@
       </header>
 
       <main class="home-main">
-        <div class="section-head">
-          <h2>Your tailnet</h2>
-          <span id="tailnet-status" class="muted"></span>
+        <div id="saved-section" class="hidden">
+          <div class="section-head"><h2>Saved machines</h2></div>
+          <div id="saved" class="grid"></div>
         </div>
-        <div id="peers" class="grid"></div>
-        <div id="peers-empty" class="empty hidden"></div>
 
-        <div class="section-head manual-head"><h2>Connect to an address</h2></div>
+        <div id="tailnet-section">
+          <div class="section-head">
+            <h2>Your tailnet</h2>
+            <span id="tailnet-status" class="muted"></span>
+          </div>
+          <div id="peers" class="grid"></div>
+          <div id="peers-empty" class="empty hidden"></div>
+        </div>
+
+        <div class="section-head manual-head"><h2 id="manual-title">Connect to an address</h2></div>
         <form id="manual-form" class="manual">
           <input id="manual-host" placeholder="hostname, MagicDNS name or IP (optionally :port)" autocomplete="off" spellcheck="false" />
           <button class="btn primary" type="submit">Connect</button>
@@ -64,9 +71,9 @@
             <button type="button" data-q="smooth" title="Heavier compression for slow links">Smooth</button>
           </div>
         </div>
-        <label class="check">
+        <label class="check" id="login-remember-row">
           <input id="login-remember" type="checkbox" />
-          <span>Remember password in Windows Credential Manager</span>
+          <span id="login-remember-label">Remember password</span>
         </label>
         <div id="login-error" class="error hidden"></div>
         <div class="dlg-actions">

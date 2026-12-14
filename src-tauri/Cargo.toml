@@ -6,7 +6,8 @@ edition = "2021"
 
 [lib]
 name = "glance_lib"
-crate-type = ["rlib"]
+# staticlib/cdylib are what the iOS and Android builds link.
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -24,8 +25,17 @@ rand = "0.8"
 aes = "0.8"
 des = "0.8"
 md-5 = "0.10"
+
+# Clipboard sync: desktop only (phones need their own clipboard APIs).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 arboard = "3"
+
+# Saved passwords: Windows Credential Manager / Apple Keychain. (None on Android yet.)
+[target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

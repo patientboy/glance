@@ -6,7 +6,33 @@ import "./style.css";
 type Peer = { name: string; dnsName: string; ip: string; os: string; online: boolean };
 type Quality = "sharp" | "balanced" | "smooth";
 type Target = { host: string; port: number; label: string; os?: string };
-type HostPrefs = { username?: string; quality?: Quality };
+type HostPrefs = {
+  username?: string;
+  quality?: Quality;
+  label?: string;
+  port?: number;
+  os?: string;
+  /** Shown in "Saved machines". */
+  saved?: boolean;
+  used?: number;
+};
+type Platform = {
+  os: string;
+  mobile: boolean;
+  discovery: boolean;
+  clipboard: boolean;
+  savePasswords: boolean;
+  secretStore: string;
+};
+
+let plat: Platform = {
+  os: "windows",
+  mobile: false,
+  discovery: true,
+  clipboard: true,
+  savePasswords: true,
+  secretStore: "Windows Credential Manager",
+};
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const appWindow = getCurrentWindow();
@@ -29,6 +55,11 @@ const prefs = {
     all[host] = { ...all[host], ...p };
     localStorage.setItem("glance.hosts", JSON.stringify(all));
     if (p.username) localStorage.setItem("glance.lastUser", p.username);
+  },
+  forget(host: string) {
+    const all = this.all();
+    if (all[host]) all[host].saved = false;
+    localStorage.setItem("glance.hosts", JSON.stringify(all));
   },
 };
 
@@ -116,24 +147,77 @@ function renderPeers() {
   const grid = $("peers");
   grid.replaceChildren();
   for (const p of list) {
-    const card = el("button", "card" + (p.online ? "" : " offline")) as HTMLButtonElement;
-    card.type = "button";
-    const icon = el("div", "card-icon" + (isMac(p) ? " mac" : ""));
-    icon.innerHTML = iconFor(p.os);
-    const body = el("div", "card-body");
-    body.append(el("div", "card-name", p.name), el("div", "card-sub mono", p.ip));
-    const tags = el("div", "card-tags");
-    tags.append(el("span", "tag", p.os || "unknown"));
     const s = sharing.get(p.ip);
-    if (!p.online) tags.append(el("span", "tag dim", "Offline"));
-    else if (s === true) tags.append(el("span", "tag ok", "Screen Sharing"));
-    else if (s === "checking") tags.append(el("span", "tag dim", "Checking…"));
-    else tags.append(el("span", "tag dim", "No VNC"));
-    const dot = el("span", "dot" + (p.online ? " on" : ""));
-    card.append(dot, icon, body, tags);
+    const card = makeCard({
+      name: p.name,
+      sub: p.ip,
+      os: p.os,
+      online: p.online,
+      status: !p.online ? "Offline" : s === true ? "Screen Sharing" : s === "checking" ? "Checking…" : "No VNC",
+      ok: p.online && s === true,
+    });
     card.title = p.dnsName || p.ip;
     card.addEventListener("click", () => openLogin({ host: p.ip, port: 5900, label: p.name, os: p.os }));
     grid.append(card);
+  }
+  renderSaved();
+}
+
+function makeCard(o: { name: string; sub: string; os?: string; online?: boolean; status?: string; ok?: boolean }) {
+  const mac = (o.os ?? "").toLowerCase() === "macos";
+  const card = el("button", "card" + (o.online === false ? " offline" : "")) as HTMLButtonElement;
+  card.type = "button";
+  const icon = el("div", "card-icon" + (mac ? " mac" : ""));
+  icon.innerHTML = iconFor(o.os);
+  const body = el("div", "card-body");
+  body.append(el("div", "card-name", o.name), el("div", "card-sub mono", o.sub));
+  const tags = el("div", "card-tags");
+  if (o.os) tags.append(el("span", "tag", o.os));
+  if (o.status) tags.append(el("span", "tag " + (o.ok ? "ok" : "dim"), o.status));
+  card.append(el("span", "dot" + (o.online ? " on" : "")), icon, body, tags);
+  return card;
+}
+
+/** Machines you've connected to by address (and, on phones, everything you've used). */
+function renderSaved() {
+  const tailnetIps = new Set(peers.map((p) => p.ip));
+  const q = $<HTMLInputElement>("search").value.trim().toLowerCase();
+  const entries = Object.entries(prefs.all())
+    .filter(([host, p]) => p.saved && !tailnetIps.has(host))
+    .filter(([host, p]) => !q || host.toLowerCase().includes(q) || (p.label ?? "").toLowerCase().includes(q))
+    .sort(([, a], [, b]) => (b.used ?? 0) - (a.used ?? 0));
+
+  $("saved-section").classList.toggle("hidden", entries.length === 0);
+  const grid = $("saved");
+  grid.replaceChildren();
+  for (const [host, p] of entries) {
+    const port = p.port ?? 5900;
+    const s = sharing.get(host);
+    const card = makeCard({
+      name: p.label || host,
+      sub: port === 5900 ? host : `${host}:${port}`,
+      os: p.os,
+      online: s === true ? true : s === false ? false : undefined,
+      status: s === true ? "Reachable" : s === false ? "Unreachable" : "Checking…",
+      ok: s === true,
+    });
+    const remove = el("span", "card-remove", "×");
+    remove.title = "Remove from saved machines";
+    remove.addEventListener("click", (e) => {
+      e.stopPropagation();
+      prefs.forget(host);
+      renderSaved();
+    });
+    card.append(remove);
+    card.addEventListener("click", () => openLogin({ host, port, label: p.label || host, os: p.os }));
+    grid.append(card);
+    if (s === undefined) {
+      sharing.set(host, "checking");
+      invoke<boolean>("probe", { host, port }).then((ok) => {
+        sharing.set(host, ok);
+        renderSaved();
+      });
+    }
   }
 }
 
@@ -178,11 +262,13 @@ async function openLogin(t: Target) {
   user.value = p.username ?? localStorage.getItem("glance.lastUser") ?? "";
   pass.value = "";
   $<HTMLInputElement>("login-remember").checked = false;
-  setQuality(p.quality ?? "balanced");
+  $("login-remember-row").classList.toggle("hidden", !plat.savePasswords);
+  $("login-remember-label").textContent = `Remember password in ${plat.secretStore}`;
+  setQuality(p.quality ?? (plat.mobile ? "smooth" : "balanced"));
   showLoginError("");
   setLoginBusy(false);
   login.showModal();
-  if (user.value) {
+  if (user.value && plat.savePasswords) {
     const saved = await invoke<string | null>("get_saved_password", { host: t.host, username: user.value });
     if (saved) {
       pass.value = saved;
@@ -215,8 +301,8 @@ $("login-form").addEventListener("submit", async (e) => {
   setLoginBusy(true);
   try {
     await startSession(t, username, password, quality);
-    prefs.set(t.host, { username, quality });
-    if (username) {
+    prefs.set(t.host, { username, quality, label: t.label, port: t.port, os: t.os, saved: true, used: Date.now() });
+    if (username && plat.savePasswords) {
       if (remember && password) invoke("save_password", { host: t.host, username, password }).catch(() => {});
       else invoke("forget_password", { host: t.host, username }).catch(() => {});
     }
@@ -612,5 +698,30 @@ $("manual-form").addEventListener("submit", (e) => {
   if (t) openLogin(t);
 });
 
-syncToggles();
-loadPeers();
+async function boot() {
+  try {
+    plat = await invoke<Platform>("platform");
+  } catch {
+    /* keep Windows defaults */
+  }
+  document.documentElement.dataset.os = plat.os;
+  document.documentElement.classList.toggle("mobile", plat.mobile);
+
+  // On a Mac the real ⌘ key already maps to Command, so the Ctrl→⌘ remap is off and hidden.
+  if (localStorage.getItem("glance.ctrlIsCmd") === null) settings.ctrlIsCmd = plat.os === "windows";
+  $("tb-cmd").classList.toggle("hidden", plat.os === "macos" || plat.mobile);
+  $("tb-full").classList.toggle("hidden", plat.mobile);
+
+  syncToggles();
+  if (plat.discovery) {
+    loadPeers();
+  } else {
+    $("tailnet-section").classList.add("hidden");
+    $("refresh").classList.add("hidden");
+    $("manual-title").textContent = "Add a machine";
+    $<HTMLInputElement>("manual-host").placeholder = "Tailscale IP or MagicDNS name";
+    renderSaved();
+  }
+}
+
+boot();

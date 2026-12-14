@@ -14,15 +14,29 @@ pub struct Peer {
 }
 
 fn tailscale_exe() -> String {
-    let default = r"C:\Program Files\Tailscale\tailscale.exe";
-    if std::path::Path::new(default).exists() {
-        default.to_string()
+    let candidates: &[&str] = if cfg!(windows) {
+        &[r"C:\Program Files\Tailscale\tailscale.exe"]
+    } else if cfg!(target_os = "macos") {
+        // The Mac App Store / standalone app bundles the CLI; Homebrew installs it on PATH.
+        &[
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+            "/opt/homebrew/bin/tailscale",
+            "/usr/local/bin/tailscale",
+        ]
     } else {
-        "tailscale".to_string()
-    }
+        &["/usr/bin/tailscale", "/usr/local/bin/tailscale"]
+    };
+    candidates
+        .iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .map(|p| p.to_string())
+        .unwrap_or_else(|| "tailscale".to_string())
 }
 
 pub async fn peers() -> Result<Vec<Peer>, String> {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return Err("Tailnet discovery isn't available on phones. Add machines by address.".into());
+    }
     let mut cmd = tokio::process::Command::new(tailscale_exe());
     cmd.args(["status", "--json"]);
     #[cfg(windows)]
