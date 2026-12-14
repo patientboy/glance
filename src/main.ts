@@ -1,6 +1,8 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { keysymFor } from "./keys";
+import { initTouch } from "./touch";
+import { initSoftKeyboard } from "./softkbd";
 import "./style.css";
 
 type Peer = { name: string; dnsName: string; ip: string; os: string; online: boolean };
@@ -360,6 +362,9 @@ async function endSession() {
   sessionId++;
   inSession = false;
   releaseAllKeys();
+  soft.hide();
+  touch.reset();
+  lastCursor = null;
   await invoke("disconnect");
   canvas.style.cursor = "default";
   $("session").classList.add("hidden");
@@ -453,9 +458,11 @@ function resizeFb(w: number, h: number) {
 }
 
 const cursorCanvas = document.createElement("canvas");
+let lastCursor: { url: string; w: number; h: number; hx: number; hy: number } | null = null;
 function setCursor(px: Uint8ClampedArray, hx: number, hy: number, w: number, h: number) {
   if (!w || !h) {
     canvas.style.cursor = "none";
+    lastCursor = null;
     return;
   }
   // Scale the remote cursor to how big remote pixels appear on screen.
@@ -464,6 +471,8 @@ function setCursor(px: Uint8ClampedArray, hx: number, hy: number, w: number, h: 
   cursorCanvas.height = h;
   cursorCanvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(px), w, h), 0, 0);
   let url = cursorCanvas.toDataURL();
+  lastCursor = { url, w, h, hx, hy };
+  touch.placeCursor();
   let [sw, sh, shx, shy] = [w, h, hx, hy];
   if (Math.abs(scale - 1) > 0.05) {
     sw = Math.max(1, Math.round(w * scale));
@@ -495,6 +504,7 @@ function layout() {
     canvas.style.height = `${Math.floor(fbH * s)}px`;
   }
   $("tb-scale-label").textContent = native ? "1:1" : "Fit";
+  touch.placeCursor();
 }
 new ResizeObserver(layout).observe(stage);
 
@@ -520,7 +530,7 @@ function fbPos(e: MouseEvent) {
 const rfbMask = (b: number) => (b & 1) | (b & 4 ? 2 : 0) | (b & 2 ? 4 : 0);
 
 function onPointer(e: PointerEvent) {
-  if (!inSession) return;
+  if (!inSession || e.pointerType === "touch") return; // touch.ts handles fingers
   pos = fbPos(e);
   const m = rfbMask(e.buttons);
   if (m !== mask || e.type !== "pointermove") {
@@ -540,6 +550,7 @@ function onPointer(e: PointerEvent) {
 
 canvas.addEventListener("pointermove", onPointer);
 canvas.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "touch") return;
   e.preventDefault();
   canvas.focus();
   canvas.setPointerCapture(e.pointerId);
@@ -587,7 +598,7 @@ function releaseAllKeys() {
 window.addEventListener(
   "keydown",
   (e) => {
-    if (!inSession || login.open) return;
+    if (!inSession || login.open || soft.owns(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.isComposing || e.key === "Dead") return;
@@ -607,7 +618,7 @@ window.addEventListener(
 window.addEventListener(
   "keyup",
   (e) => {
-    if (!inSession || login.open) return;
+    if (!inSession || login.open || soft.owns(e)) return;
     e.preventDefault();
     e.stopPropagation();
     const ks = held.get(e.code);
@@ -619,6 +630,28 @@ window.addEventListener(
 );
 
 window.addEventListener("blur", releaseAllKeys);
+
+// ───────────────────────── Touch & on-screen keyboard ─────────────────────────
+
+const touch = initTouch({
+  canvas,
+  stage,
+  cursorEl: $("touch-cursor"),
+  fbSize: () => ({ w: fbW, h: fbH }),
+  active: () => inSession,
+  getPos: () => pos,
+  setPos: (x, y) => (pos = { x, y }),
+  sendPointer: (m, x, y) => send.pointer(m, x, y),
+  cursorImage: () => lastCursor,
+});
+
+const soft = initSoftKeyboard({
+  input: $<HTMLTextAreaElement>("kbd-input"),
+  bar: $("kbd-bar"),
+  toggle: $("tb-kbd"),
+  sendKey: (down, ks) => send.key(down, ks),
+  active: () => inSession,
+});
 window.addEventListener("focus", () => {
   if (inSession) invoke("push_clipboard");
 });
@@ -711,6 +744,7 @@ async function boot() {
   if (localStorage.getItem("glance.ctrlIsCmd") === null) settings.ctrlIsCmd = plat.os === "windows";
   $("tb-cmd").classList.toggle("hidden", plat.os === "macos" || plat.mobile);
   $("tb-full").classList.toggle("hidden", plat.mobile);
+  $("tb-kbd").classList.toggle("hidden", !plat.mobile);
 
   syncToggles();
   if (plat.discovery) {

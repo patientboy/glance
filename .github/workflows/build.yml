@@ -39,3 +39,122 @@ jobs:
           name: Glance-macOS
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
+
+  android:
+    name: Android (.apk)
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 27.2.12479018
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: |
+          sdkmanager --install "ndk;${NDK_VERSION}"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Generate Android project
+        run: npx tauri android init --ci
+
+      - name: Build release APK (arm64 + armv7)
+        run: npx tauri android build --apk --target aarch64 --target armv7
+
+      # A throwaway signing key so the APK installs. Each build gets a new key, so installing
+      # a newer build over an older one needs an uninstall first. (Use a stored keystore secret
+      # to fix that later.)
+      - name: Sign APK
+        run: |
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release-unsigned.apk' | head -1)
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          keytool -genkeypair -keystore ci.jks -alias glance -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android -dname "CN=Glance"
+          "$BT/zipalign" -p -f 4 "$APK" aligned.apk
+          "$BT/apksigner" sign --ks ci.jks --ks-pass pass:android --key-pass pass:android --out Glance-android.apk aligned.apk
+          "$BT/apksigner" verify Glance-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glance-Android
+          path: Glance-android.apk
+          if-no-files-found: error
+
+  ios:
+    name: iOS (unsigned .ipa)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Generate Xcode project
+        run: npx tauri ios init --ci
+
+      # No Apple Developer account: build for devices without code signing. The .ipa can be
+      # signed with a free Apple ID at install time (AltStore / Sideloadly).
+      # `tauri ios build` insists on a signing team, and the Xcode project's "build Rust" phase
+      # only works when launched by that command. So: build the Rust static library ourselves,
+      # drop it where the project links it from, neutralise that phase, and let xcodebuild
+      # package the app without signing.
+      - name: Build Rust library for iPhone
+        run: |
+          npm run build
+          cd src-tauri
+          cargo build --release --lib --target aarch64-apple-ios --features tauri/custom-protocol
+          mkdir -p gen/apple/Externals/arm64/release
+          cp "$(cargo metadata --format-version 1 --no-deps | python3 -c 'import sys,json;print(json.load(sys.stdin)["target_directory"])')/aarch64-apple-ios/release/libglance_lib.a" \
+             gen/apple/Externals/arm64/release/libapp.a
+
+      - name: Build unsigned iPhone app
+        run: |
+          PROJ=$(find src-tauri/gen/apple -maxdepth 1 -name '*.xcodeproj' | head -1)
+          grep -n "xcode-script" "$PROJ/project.pbxproj" || true
+          sed -i '' 's/npm run -- tauri ios xcode-script/exit 0; #/' "$PROJ/project.pbxproj"
+          SCHEME=$(xcodebuild -list -project "$PROJ" | awk '/Schemes:/{f=1;next} f&&NF{print $1; exit}')
+          echo "project=$PROJ scheme=$SCHEME"
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          APP=$(find build/Build/Products -name '*.app' -path '*iphoneos*' | head -1)
+          mkdir Payload && cp -R "$APP" Payload/
+          zip -qr Glance-ios-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glance-iOS-unsigned
+          path: Glance-ios-unsigned.ipa
+          if-no-files-found: error
