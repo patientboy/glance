@@ -378,15 +378,31 @@ async function openLogin(t: Target) {
   showLoginError("");
   setLoginBusy(false);
   login.showModal();
-  if (user.value && plat.savePasswords) {
-    const saved = await invoke<string | null>("get_saved_password", { host: t.host, username: user.value });
-    if (saved) {
-      pass.value = saved;
-      $<HTMLInputElement>("login-remember").checked = true;
-    }
-  }
+  await fillSavedPassword(t);
   (user.value ? pass : user).focus();
 }
+
+/** Fills in the password saved for this machine and username (none for a VNC password). */
+let autofilled = false;
+async function fillSavedPassword(t: Target) {
+  if (!plat.savePasswords) return;
+  const pass = $<HTMLInputElement>("login-pass");
+  const username = $<HTMLInputElement>("login-user").value.trim();
+  const saved = await invoke<string | null>("get_saved_password", { host: t.host, username }).catch(() => null);
+  if (pendingTarget !== t) return;
+  if (saved) {
+    pass.value = saved;
+    autofilled = true;
+    $<HTMLInputElement>("login-remember").checked = true;
+  } else if (autofilled) {
+    // The username changed away from one with a saved password: don't keep its password.
+    pass.value = "";
+    autofilled = false;
+    $<HTMLInputElement>("login-remember").checked = false;
+  }
+}
+$("login-user").addEventListener("change", () => pendingTarget && fillSavedPassword(pendingTarget));
+$("login-pass").addEventListener("input", () => (autofilled = false));
 
 function showLoginError(msg: string) {
   const e = $("login-error");
@@ -410,15 +426,21 @@ $("login-form").addEventListener("submit", async (e) => {
   showLoginError("");
   setLoginBusy(true);
   try {
-    await startSession(t, username, password, quality);
+    await withTrust(t, (trust) => startSession(t, username, password, quality, undefined, trust));
     prefs.set(t.host, { username, quality, label: t.label, port: t.port, os: t.os, saved: true, used: Date.now() });
-    if (username && plat.savePasswords) {
-      if (remember && password) invoke("save_password", { host: t.host, username, password }).catch(() => {});
-      else invoke("forget_password", { host: t.host, username }).catch(() => {});
+    if (plat.savePasswords) {
+      // An empty username is a VNC password: it's saved too (under the machine alone).
+      if (remember && password) {
+        invoke("save_password", { host: t.host, username, password }).catch((e) =>
+          toast(`Connected, but the password couldn't be saved in ${plat.secretStore}: ${e}`, "err", 9000),
+        );
+      } else {
+        invoke("forget_password", { host: t.host, username }).catch(() => {});
+      }
     }
     login.close();
   } catch (err) {
-    showLoginError(String(err));
+    showLoginError(errText(err));
   } finally {
     setLoginBusy(false);
   }
@@ -500,7 +522,7 @@ function newTab(t: Target): Tab {
 }
 
 /** Connects a new tab, or reconnects `tab`. */
-async function startSession(t: Target, username: string, password: string, q: Quality, tab?: Tab) {
+async function startSession(t: Target, username: string, password: string, q: Quality, tab?: Tab, trust?: string) {
   const s = tab ?? newTab(t);
   const my = ++s.gen;
   const channel = new Channel<ArrayBuffer | number[]>();
@@ -510,7 +532,11 @@ async function startSession(t: Target, username: string, password: string, q: Qu
     if (s === active) onEvent(buf);
     else onBackgroundEvent(s, buf);
   };
-  await invoke("connect", { sid: s.sid, opts: { host: t.host, port: t.port, username, password, quality: q }, onEvent: channel });
+  await invoke("connect", {
+    sid: s.sid,
+    opts: { host: t.host, port: t.port, username, password, quality: q, trust: trust ?? null },
+    onEvent: channel,
+  });
   s.lastConnect = { username, password, quality: q };
   s.connected = true;
   s.closed = null;
@@ -1153,11 +1179,109 @@ $("overlay-retry").addEventListener("click", async () => {
   const { username, password, quality: q } = tab.lastConnect;
   showOverlay("Reconnecting…", tab.target.label, true);
   try {
-    await startSession(tab.target, username, password, q, tab);
+    await withTrust(tab.target, (trust) => startSession(tab.target, username, password, q, tab, trust));
   } catch (err) {
-    if (active === tab) showOverlay("Couldn't reconnect", String(err), false);
+    if (active === tab) showOverlay("Couldn't reconnect", errText(err), false);
   }
 });
+
+// ───────────────────────── Server identity ─────────────────────────
+
+/** A server whose encrypted-login identity is new or changed (from the Rust side's `trust.rs`). */
+type Untrusted = { endpoint: string; kind: "tls" | "rsa"; fingerprint: string; previous: string | null };
+const TRUST_MARKER = "UNTRUSTED_SERVER ";
+
+/** An error as a person should read it (Rust errors arrive as strings, ours as Errors). */
+function errText(err: unknown) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * The trust question Rust raised, if this error is one. Only an error that *is* the marker
+ * counts: a server's own words (a refusal reason) end up inside other errors and must never be
+ * able to pass for the question. Rust also accepts an approval only for the identity it offered.
+ */
+function untrustedFrom(err: unknown): Untrusted | null {
+  const s = errText(err);
+  if (!s.startsWith(TRUST_MARKER)) return null;
+  try {
+    const u = JSON.parse(s.slice(TRUST_MARKER.length)) as Untrusted;
+    return typeof u?.fingerprint === "string" && (u.kind === "tls" || u.kind === "rsa") ? u : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Connects; when the server shows a new or changed identity, asks the person and, if they
+ * approve that exact identity, connects once more with it. Nothing depending on the password
+ * has been sent to the server when the question is asked.
+ */
+async function withTrust(t: Target, connect: (trust?: string) => Promise<void>) {
+  let trust: string | undefined;
+  // A server can show yet another identity on the retry: ask again (a few times at most).
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await connect(trust);
+    } catch (err) {
+      const u = untrustedFrom(err);
+      if (!u) throw err;
+      if (attempt >= 2) throw new Error("Not connected: this server keeps showing a different identity.");
+      if (!(await askTrust(t, u))) {
+        throw new Error(
+          u.previous
+            ? "Not connected: this server's identity has changed and you didn't approve the new one."
+            : "Not connected: you didn't confirm this server's identity.",
+        );
+      }
+      trust = u.fingerprint;
+    }
+  }
+}
+
+const trustDlg = $<HTMLDialogElement>("trust");
+function askTrust(t: Target, u: Untrusted): Promise<boolean> {
+  const what = u.kind === "tls" ? "certificate" : "server key";
+  const changed = !!u.previous;
+  trustDlg.classList.toggle("changed", changed);
+  $("trust-title").textContent = changed ? "This server's identity has changed" : "Confirm this server's identity";
+  $("trust-sub").textContent = t.port === 5900 ? t.host : `${t.host}:${t.port}`;
+  $("trust-msg").textContent = changed
+    ? `${t.label} showed a different ${what} from the one Glance trusted before. That's expected after reinstalling its VNC server or making a new certificate. Otherwise someone may be intercepting the connection. Your password hasn't been sent.`
+    : `This is the first encrypted connection to ${t.label}, and Glance hasn't seen its ${what} before. If you can, check that the fingerprint matches the one on the server. Glance will remember it and warn you if it ever changes.`;
+  $("trust-fp-label").textContent = changed ? "New fingerprint (SHA-256)" : "Fingerprint (SHA-256)";
+  $("trust-fp").textContent = u.fingerprint;
+  $("trust-prev-row").classList.toggle("hidden", !changed);
+  $("trust-prev").textContent = u.previous ?? "";
+  $("trust-hint").textContent =
+    u.kind === "tls"
+      ? "On the server, this prints the certificate's fingerprint: openssl x509 -noout -fingerprint -sha256 -in <certificate file>"
+      : "RSA-AES servers don't usually display their key's fingerprint. Approve it only if you're sure this is your machine.";
+  const ok = $<HTMLButtonElement>("trust-ok");
+  ok.textContent = changed ? "Trust the new identity" : "Trust and connect";
+  ok.classList.toggle("danger", changed);
+  ok.classList.toggle("primary", !changed);
+  return new Promise((resolve) => {
+    const done = (v: boolean) => {
+      ok.removeEventListener("click", yes);
+      $("trust-cancel").removeEventListener("click", no);
+      trustDlg.removeEventListener("cancel", no);
+      if (trustDlg.open) trustDlg.close();
+      resolve(v);
+    };
+    const yes = () => done(true);
+    const no = (e?: Event) => {
+      e?.preventDefault();
+      done(false);
+    };
+    ok.addEventListener("click", yes);
+    $("trust-cancel").addEventListener("click", no);
+    trustDlg.addEventListener("cancel", no);
+    trustDlg.showModal();
+    // A changed identity is a warning: the safe choice has the focus.
+    (changed ? $("trust-cancel") : ok).focus();
+  });
+}
 
 // ───────────────────────── Boot ─────────────────────────
 
@@ -1347,6 +1471,16 @@ $("machine-form").addEventListener("submit", (e) => {
   machine.close();
 });
 $("m-cancel").addEventListener("click", () => machine.close());
+$("m-forget-id").addEventListener("click", async () => {
+  if (!machineTarget) return;
+  const t = machineTarget;
+  try {
+    await invoke("forget_server_identity", { host: t.host, port: t.port });
+    machineMsg("Forgotten. Glance will ask you to confirm this server's identity next time you connect.", "ok");
+  } catch (e) {
+    machineMsg(`Couldn't forget it: ${e}`, "err");
+  }
+});
 $("m-wake").addEventListener("click", async () => {
   if (!machineTarget) return;
   saveMachine();

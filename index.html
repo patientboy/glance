@@ -143,6 +143,14 @@
             from this device, which only works on the same network.
           </div>
         </div>
+        <div class="field">
+          <span>Encrypted login</span>
+          <div class="hint">
+            Glance remembers the certificate or key a server showed the first time and warns you if it changes.
+            After reinstalling the VNC server on purpose, forget it here and confirm the new one on the next connection.
+          </div>
+          <button type="button" class="btn small" id="m-forget-id">Forget server identity</button>
+        </div>
         <div id="machine-msg" class="hint hidden"></div>
         <div class="dlg-actions">
           <button type="button" class="btn" id="m-wake">Wake now</button>
@@ -406,6 +414,33 @@
           <button type="submit" class="btn primary" id="login-go">Connect</button>
         </div>
       </form>
+    </dialog>
+
+    <!-- A new or changed server identity (encrypted logins) -->
+    <dialog id="trust" aria-labelledby="trust-title" aria-describedby="trust-msg">
+      <div class="dlg-head">
+        <div class="dlg-icon" id="trust-icon">
+          <svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z" /><path d="M9 12l2 2 4-4" /></svg>
+        </div>
+        <div>
+          <h3 id="trust-title">Confirm this server's identity</h3>
+          <div id="trust-sub" class="muted mono"></div>
+        </div>
+      </div>
+      <p id="trust-msg" class="trust-msg"></p>
+      <div class="fp-row">
+        <span class="fp-label" id="trust-fp-label">Fingerprint (SHA-256)</span>
+        <code class="fp" id="trust-fp"></code>
+      </div>
+      <div class="fp-row hidden" id="trust-prev-row">
+        <span class="fp-label">Before</span>
+        <code class="fp" id="trust-prev"></code>
+      </div>
+      <p class="hint" id="trust-hint"></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn" id="trust-cancel">Don't connect</button>
+        <button type="button" class="btn primary" id="trust-ok">Trust and connect</button>
+      </div>
     </dialog>
 
     <!-- Remote session -->

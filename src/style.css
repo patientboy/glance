@@ -116,6 +116,14 @@ button {
   font-weight: 600;
   color: #fff;
 }
+.btn.danger {
+  background: var(--err);
+  border-color: var(--err);
+  color: var(--bg);
+}
+.btn.danger:hover {
+  filter: brightness(1.08);
+}
 .btn.primary:hover {
   filter: brightness(1.08);
 }
@@ -1402,4 +1410,35 @@ kbd {
 /* The floating toolbar drops down from under the tab bar. */
 :root.tabbed:not(.mobile) #toolbar {
   top: 8px;
+}
+
+/* ───────── Server identity (trust on first use) ───────── */
+dialog#trust {
+  width: 520px;
+}
+.trust-msg {
+  margin: 0 0 14px;
+  line-height: 1.5;
+}
+#trust.changed .dlg-icon {
+  color: var(--err);
+}
+.fp-row {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.fp-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.fp {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--field);
+  border: 1px solid var(--border);
+  font: 12px/1.6 "Cascadia Mono", Consolas, ui-monospace, monospace;
+  word-break: break-all;
+  user-select: all;
 }

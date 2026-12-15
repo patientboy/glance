@@ -65,6 +65,8 @@ keyring = { version = "3", features = ["apple-native"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }
+# Self-signed certificates for the fake VeNCrypt server in the trust tests.
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 
 # Decoders (zlib, JPEG, bignum) are painfully slow unoptimised, so optimise deps even in dev.
 [profile.dev]

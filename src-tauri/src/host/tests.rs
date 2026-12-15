@@ -137,7 +137,7 @@ impl Rig {
         let ci = clips_in.clone();
         let clip: ClipSink = Arc::new(move |t| ci.lock().unwrap().push(t));
         let (cr, cw) = tokio::io::split(a);
-        let opts = ConnectOptions { host: "test".into(), port: 5900, username: String::new(), password: client_pw.into(), quality };
+        let opts = ConnectOptions { host: "test".into(), port: 5900, username: String::new(), password: client_pw.into(), quality, trust: None };
         let session = rfb::start_on(Box::new(cr), Box::new(cw), opts, sink, clip).await?;
         Ok(Rig { session, events, clips_in, input, canvas: Canvas::default(), seen: 0 })
     }
