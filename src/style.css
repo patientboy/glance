@@ -1041,47 +1041,10 @@ dialog#settings {
 .maximized .win-btn .i-restore {
   display: block;
 }
-/* In a session the buttons float over the remote screen and appear with the toolbar. */
-#session-ctrls {
-  border-bottom-left-radius: 10px;
-  overflow: hidden;
-  background: var(--float);
-  backdrop-filter: blur(16px);
-  opacity: 0;
-  transform: translateY(-36px);
-  transition: transform 0.22s ease, opacity 0.22s ease;
-}
-#session-ctrls.show,
-#session-ctrls:hover {
-  opacity: 1;
-  transform: none;
-}
-
 /* macOS: the traffic lights float over the header, so leave room for them. */
 :root[data-os="macos"]:not(.mobile) .topbar {
   padding-left: 88px;
 }
-#mac-strip {
-  display: none;
-}
-:root[data-os="macos"]:not(.mobile) #mac-strip {
-  display: block;
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 28px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-}
-:root[data-os="macos"]:not(.mobile) #session #stage {
-  top: 28px;
-}
-.fullscreen #mac-strip {
-  display: none !important;
-}
-.fullscreen #session #stage {
-  top: 0 !important;
-}
-
 /* ───────── Card actions, menus, toasts ───────── */
 
 .card-more {
@@ -1285,4 +1248,158 @@ kbd {
 #share-ask-text {
   margin: 4px 0 16px;
   line-height: 1.5;
+}
+
+/* ───────── Session tabs (desktop) ───────── */
+
+#tabbar {
+  display: none;
+}
+:root.tabbed:not(.mobile) #tabbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 38px;
+  padding: 0 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  z-index: 25;
+}
+:root.tabbed:not(.mobile) .view {
+  top: 38px;
+}
+:root.tabbed #home-ctrls {
+  display: none !important;
+}
+:root.tabbed[data-os] .topbar {
+  padding-left: 28px;
+  padding-right: 28px;
+}
+/* Windows: the window buttons sit at the right of the tab bar. */
+:root[data-os="windows"]:not(.mobile) #tabbar {
+  padding-right: calc(3 * 46px + 8px);
+}
+:root[data-os="windows"]:not(.mobile) #tab-ctrls .win-btn {
+  height: 38px;
+}
+/* macOS: leave room for the traffic lights. */
+:root[data-os="macos"]:not(.mobile) #tabbar {
+  padding-left: 80px;
+}
+.fullscreen #tabbar {
+  display: none !important;
+}
+.fullscreen .view {
+  top: 0 !important;
+}
+
+#tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 190px;
+  width: 190px;
+  min-width: 90px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: default;
+  user-select: none;
+}
+.tab:hover {
+  background: var(--tint);
+  color: var(--text);
+}
+.tab.active {
+  background: var(--tint-strong);
+  color: var(--text);
+}
+.tab-icon {
+  display: flex;
+  flex: none;
+}
+.tab-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.tab-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}
+.tab.off .tab-name {
+  text-decoration: line-through;
+  text-decoration-color: var(--err);
+}
+.tab.off .tab-icon {
+  color: var(--err);
+}
+.tab-x {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  opacity: 0;
+}
+.tab:hover .tab-x,
+.tab.active .tab-x {
+  opacity: 0.75;
+}
+.tab-x:hover {
+  background: var(--tint-strong);
+  opacity: 1 !important;
+}
+.tab-x svg {
+  width: 10px;
+  height: 10px;
+}
+.tab-new {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+.tab-new:hover,
+.tab-new.active {
+  background: var(--tint-strong);
+  color: var(--text);
+}
+.tab-new svg {
+  width: 15px;
+  height: 15px;
+}
+.tab-fill {
+  flex: 1;
+  align-self: stretch;
+}
+/* The floating toolbar drops down from under the tab bar. */
+:root.tabbed:not(.mobile) #toolbar {
+  top: 8px;
 }

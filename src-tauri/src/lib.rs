@@ -18,7 +18,7 @@ use tauri::{Manager, State, Webview};
 
 #[derive(Default)]
 struct AppState {
-    /// One session per window (keyed by window label), so several machines can be open at once.
+    /// Open sessions, keyed by "window label:tab id": each window can hold several machines as tabs.
     sessions: Mutex<HashMap<String, rfb::Session>>,
     /// Last clipboard text exchanged, so we don't echo the remote clipboard back to it.
     clip_last: Arc<Mutex<String>>,
@@ -33,6 +33,21 @@ impl AppState {
     fn end(&self, label: &str) {
         drop(self.sessions.lock().unwrap().remove(label));
     }
+    /// Ends every session in a window (when it closes).
+    fn end_window(&self, window: &str) {
+        let prefix = format!("{window}:");
+        let ended: Vec<_> = {
+            let mut s = self.sessions.lock().unwrap();
+            let keys: Vec<_> = s.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+            keys.into_iter().filter_map(|k| s.remove(&k)).collect()
+        };
+        drop(ended);
+    }
+}
+
+/// The session key for a tab in a window.
+fn key_for(webview: &Webview, sid: u32) -> String {
+    format!("{}:{sid}", webview.window().label())
 }
 
 // ───────────── Platform shims ─────────────
@@ -131,10 +146,11 @@ fn platform() -> Platform {
 async fn connect(
     state: State<'_, AppState>,
     webview: Webview,
+    sid: u32,
     opts: rfb::ConnectOptions,
     on_event: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
-    let label = webview.window().label().to_string();
+    let label = key_for(&webview, sid);
     state.end(&label);
 
     let sink: rfb::Sink = Arc::new(move |bytes| {
@@ -152,23 +168,23 @@ async fn connect(
 }
 
 #[tauri::command]
-fn disconnect(state: State<'_, AppState>, webview: Webview) {
-    state.end(webview.window().label());
+fn disconnect(state: State<'_, AppState>, webview: Webview, sid: u32) {
+    state.end(&key_for(&webview, sid));
 }
 
 #[tauri::command]
-fn pointer(state: State<'_, AppState>, webview: Webview, mask: u8, x: u16, y: u16) {
-    state.send(webview.window().label(), rfb::Out::Pointer { mask, x, y });
+fn pointer(state: State<'_, AppState>, webview: Webview, sid: u32, mask: u8, x: u16, y: u16) {
+    state.send(&key_for(&webview, sid), rfb::Out::Pointer { mask, x, y });
 }
 
 #[tauri::command]
-fn key(state: State<'_, AppState>, webview: Webview, down: bool, keysym: u32) {
-    state.send(webview.window().label(), rfb::Out::Key { down, keysym });
+fn key(state: State<'_, AppState>, webview: Webview, sid: u32, down: bool, keysym: u32) {
+    state.send(&key_for(&webview, sid), rfb::Out::Key { down, keysym });
 }
 
 /// Send the local clipboard to the Mac if it changed since we last saw it.
 #[tauri::command]
-fn push_clipboard(state: State<'_, AppState>, webview: Webview) {
+fn push_clipboard(state: State<'_, AppState>, webview: Webview, sid: u32) {
     let Some(text) = clipboard::get() else { return };
     let mut last = state.clip_last.lock().unwrap();
     if text.is_empty() || *last == text {
@@ -176,7 +192,7 @@ fn push_clipboard(state: State<'_, AppState>, webview: Webview) {
     }
     *last = text.clone();
     drop(last);
-    state.send(webview.window().label(), rfb::Out::CutText(text.replace("\r\n", "\n")));
+    state.send(&key_for(&webview, sid), rfb::Out::CutText(text.replace("\r\n", "\n")));
 }
 
 /// Drag-and-drop file transfer, via Taildrop.
@@ -324,7 +340,7 @@ pub fn run() {
                 let _ = tauri::Emitter::emit(window, "hidden-to-tray", ());
             }
             // Closing a window ends its session.
-            tauri::WindowEvent::Destroyed => window.state::<AppState>().end(window.label()),
+            tauri::WindowEvent::Destroyed => window.state::<AppState>().end_window(window.label()),
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![

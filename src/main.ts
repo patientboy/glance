@@ -103,13 +103,15 @@ const view = {
   viewOnly: false,
   screen: -1,
 };
-function loadView(host: string) {
+function viewFor(host: string): typeof view {
   const p = prefs.get(host);
-  view.host = host;
-  view.ctrlIsCmd = p.ctrlIsCmd ?? settings.ctrlIsCmd;
-  view.scale = p.scale ?? settings.scale;
-  view.viewOnly = p.viewOnly ?? false;
-  view.screen = p.screen ?? -1;
+  return {
+    host,
+    ctrlIsCmd: p.ctrlIsCmd ?? settings.ctrlIsCmd,
+    scale: p.scale ?? settings.scale,
+    viewOnly: p.viewOnly ?? false,
+    screen: p.screen ?? -1,
+  };
 }
 function saveView() {
   if (!view.host) return;
@@ -357,6 +359,9 @@ function setQuality(q: Quality) {
 }
 
 async function openLogin(t: Target) {
+  // Already open in a tab here: show it.
+  const open = tabs.find((x) => x.target.host === t.host && x.target.port === t.port);
+  if (open) return switchTo(open);
   pendingTarget = t;
   const p = prefs.get(t.host);
   $("login-title").textContent = `Connect to ${t.label}`;
@@ -424,7 +429,7 @@ $("login-cancel").addEventListener("click", () => {
   if (windowTarget) appWindow.close();
 });
 login.addEventListener("cancel", () => {
-  if (windowTarget) setTimeout(() => !inSession && appWindow.close());
+  if (windowTarget) setTimeout(() => !tabs.length && appWindow.close());
 });
 $("quality").addEventListener("click", (e) => {
   const q = (e.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.q as Quality | undefined;
@@ -441,62 +446,231 @@ let fbW = 0;
 let fbH = 0;
 /** The remote machine's monitors (from ExtendedDesktopSize), as framebuffer rectangles. */
 let screens: { x: number; y: number; w: number; h: number }[] = [];
-let sessionId = 0;
+/** The shown tab is connected (input goes to it). */
 let inSession = false;
 let currentTarget: Target | null = null;
-let lastConnect: { t: Target; username: string; password: string; quality: Quality } | null = null;
+type CursorRaw = { px: Uint8ClampedArray; hx: number; hy: number; w: number; h: number };
+let cursorRaw: CursorRaw | null = null;
 
-async function startSession(t: Target, username: string, password: string, q: Quality) {
-  const my = ++sessionId;
-  const channel = new Channel<ArrayBuffer | number[]>();
-  channel.onmessage = (m) => {
-    if (my !== sessionId) return;
-    onEvent(m instanceof ArrayBuffer ? m : new Uint8Array(m).buffer);
+/**
+ * One open machine. The shown tab draws straight onto the screen canvas and keeps its state in
+ * the globals above; a tab in the background draws onto its own canvas (`fb`) and keeps its
+ * state here, so switching back is instant.
+ */
+type Tab = {
+  sid: number;
+  target: Target;
+  /** Bumped on every (re)connect, so events from an old connection are dropped. */
+  gen: number;
+  gone: boolean;
+  connected: boolean;
+  /** Why it disconnected, shown when the tab is opened. */
+  closed: string | null;
+  lastConnect: { username: string; password: string; quality: Quality } | null;
+  fb: HTMLCanvasElement;
+  fbW: number;
+  fbH: number;
+  screens: typeof screens;
+  view: typeof view;
+  cursor: CursorRaw | null;
+  stats: string;
+};
+const tabs: Tab[] = [];
+/** The tab on show, or null while the machine list is shown. */
+let active: Tab | null = null;
+let nextSid = 1;
+
+function newTab(t: Target): Tab {
+  return {
+    sid: nextSid++,
+    target: t,
+    gen: 0,
+    gone: false,
+    connected: false,
+    closed: null,
+    lastConnect: null,
+    fb: document.createElement("canvas"),
+    fbW: 0,
+    fbH: 0,
+    screens: [],
+    view: viewFor(t.host),
+    cursor: null,
+    stats: "",
   };
-  await invoke("connect", { opts: { host: t.host, port: t.port, username, password, quality: q }, onEvent: channel });
-  lastConnect = { t, username, password, quality: q };
-  showSession(t);
 }
 
-function showSession(t: Target) {
-  inSession = true;
-  loadView(t.host);
-  currentTarget = t;
-  screens = [];
-  syncToggles();
+/** Connects a new tab, or reconnects `tab`. */
+async function startSession(t: Target, username: string, password: string, q: Quality, tab?: Tab) {
+  const s = tab ?? newTab(t);
+  const my = ++s.gen;
+  const channel = new Channel<ArrayBuffer | number[]>();
+  channel.onmessage = (m) => {
+    if (s.gone || my !== s.gen) return;
+    const buf = m instanceof ArrayBuffer ? m : new Uint8Array(m).buffer;
+    if (s === active) onEvent(buf);
+    else onBackgroundEvent(s, buf);
+  };
+  await invoke("connect", { sid: s.sid, opts: { host: t.host, port: t.port, username, password, quality: q }, onEvent: channel });
+  s.lastConnect = { username, password, quality: q };
+  s.connected = true;
+  s.closed = null;
+  if (!tab) {
+    tabs.push(s);
+    switchTo(s);
+  } else if (s === active) {
+    inSession = true;
+    hideOverlay();
+    invoke("push_clipboard", { sid: s.sid });
+    renderTabs();
+  }
+}
+
+/** Saves the shown tab's state into it, before another one is shown. */
+function stash(t: Tab) {
+  releaseAllKeys();
+  t.fbW = fbW;
+  t.fbH = fbH;
+  t.fb.width = fbW;
+  t.fb.height = fbH;
+  if (fbW && fbH) t.fb.getContext("2d")!.drawImage(canvas, 0, 0);
+  t.screens = screens;
+  t.view = { ...view };
+  t.cursor = cursorRaw;
+  t.stats = $("tb-stats").textContent ?? "";
+}
+
+/** Shows a tab: its screen, settings, cursor and status. */
+function switchTo(t: Tab) {
+  const sessionShown = !$("session").classList.contains("hidden");
+  if (t === active && sessionShown) return;
+  if (active && active !== t) stash(active);
+  active = t;
+  mask = 0;
+  soft.hide();
+  touch.reset();
+  fbW = t.fbW;
+  fbH = t.fbH;
+  canvas.width = fbW;
+  canvas.height = fbH;
+  if (fbW && fbH) ctx.drawImage(t.fb, 0, 0);
+  t.fb.width = t.fb.height = 0; // free it while the tab is on show
+  screens = t.screens;
+  Object.assign(view, t.view);
+  currentTarget = t.target;
+  inSession = t.connected;
   $("home").classList.add("hidden");
   $("session").classList.remove("hidden");
-  $("tb-name").textContent = t.label;
-  $("tb-stats").textContent = "";
-  hideOverlay();
-  appWindow.setTitle(`${t.label} · Glance`).catch(() => {});
-  invoke("push_clipboard");
+  $("tb-name").textContent = t.target.label;
+  $("tb-stats").textContent = t.stats;
+  syncToggles();
+  renderTabs();
+  if (t.cursor) setCursor(t.cursor.px, t.cursor.hx, t.cursor.hy, t.cursor.w, t.cursor.h);
+  else {
+    canvas.style.cursor = "default";
+    cursorRaw = null;
+    lastCursor = null;
+  }
+  if (t.closed !== null) showOverlay("Disconnected", t.closed, false);
+  else hideOverlay();
+  appWindow.setTitle(`${t.target.label} · Glance`).catch(() => {});
+  if (inSession) invoke("push_clipboard", { sid: t.sid });
   showToolbar();
   canvas.focus();
 }
 
-async function endSession() {
-  sessionId++;
+/** Shows the machine list, keeping open tabs connected (the + button). */
+async function showHome() {
+  if (active) stash(active);
+  active = null;
   inSession = false;
   currentTarget = null;
-  view.host = "";
-  releaseAllKeys();
   soft.hide();
   touch.reset();
-  lastCursor = null;
-  await invoke("disconnect");
-  canvas.style.cursor = "default";
-  if (windowTarget) {
-    appWindow.close();
-    return;
-  }
+  hideOverlay();
   $("session").classList.add("hidden");
   $("home").classList.remove("hidden");
   appWindow.setTitle("Glance").catch(() => {});
+  renderTabs();
   if (await appWindow.isFullscreen()) appWindow.setFullscreen(false);
 }
 
+/** Disconnects a tab and closes it. */
+async function closeTab(t: Tab) {
+  const i = tabs.indexOf(t);
+  if (i < 0) return;
+  if (t === active) releaseAllKeys();
+  t.gone = true;
+  tabs.splice(i, 1);
+  invoke("disconnect", { sid: t.sid });
+  if (t !== active) {
+    renderTabs();
+    return;
+  }
+  active = null;
+  inSession = false;
+  currentTarget = null;
+  lastCursor = null;
+  cursorRaw = null;
+  canvas.style.cursor = "default";
+  const next = tabs[i] ?? tabs[i - 1];
+  if (next) switchTo(next);
+  else if (windowTarget) appWindow.close();
+  else showHome();
+}
+
+/** Disconnects the shown tab. */
+function endSession() {
+  if (active) return closeTab(active);
+}
+
+/** Disconnects everything (e.g. when the window hides to the tray). */
+function endAll() {
+  for (const t of [...tabs]) closeTab(t);
+}
+
+function stepTab(dir: number) {
+  if (tabs.length < 2 || !active) return;
+  const i = tabs.indexOf(active);
+  switchTo(tabs[(i + dir + tabs.length) % tabs.length]);
+}
+
+const X_ICON = '<svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" /></svg>';
+function renderTabs() {
+  document.documentElement.classList.toggle("tabbed", !plat.mobile && tabs.length > 0);
+  $("tabs").replaceChildren(
+    ...tabs.map((t) => {
+      const b = document.createElement("div");
+      b.className = "tab";
+      b.classList.toggle("active", t === active);
+      b.classList.toggle("off", !t.connected);
+      b.title = t.connected ? `${t.target.label} (${t.target.host})` : `${t.target.label}: disconnected`;
+      b.innerHTML = `<span class="tab-icon">${iconFor(t.target.os)}</span><span class="tab-name"></span><button type="button" class="tab-x" title="Disconnect" tabindex="-1">${X_ICON}</button>`;
+      b.querySelector(".tab-name")!.textContent = t.target.label;
+      b.addEventListener("mousedown", (e) => {
+        if (e.button === 0 && !(e.target as HTMLElement).closest(".tab-x")) switchTo(t);
+      });
+      b.addEventListener("auxclick", (e) => e.button === 1 && closeTab(t));
+      b.querySelector(".tab-x")!.addEventListener("click", () => closeTab(t));
+      return b;
+    }),
+  );
+  $("tab-new").classList.toggle("active", !active);
+}
+$("tab-new").addEventListener("click", showHome);
+$("tabbar").addEventListener("mousemove", () => active && showToolbar());
+
 const utf8 = new TextDecoder();
+const statsText = (w: number, h: number, fps: number, kbps: number) =>
+  `${w}×${h} · ${fps} fps · ${kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mb/s` : `${kbps} kb/s`}`;
+
+/** A surface that screen updates draw onto: the screen canvas, or a background tab's own. */
+type Surface = {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  resize(w: number, h: number): void;
+  cursor(px: Uint8ClampedArray, hx: number, hy: number, w: number, h: number): void;
+  screens(list: typeof screens): void;
+};
 
 function onEvent(buf: ArrayBuffer) {
   const dv = new DataView(buf);
@@ -505,16 +679,11 @@ function onEvent(buf: ArrayBuffer) {
       resizeFb(dv.getUint16(1, true), dv.getUint16(3, true));
       break;
     case 2: // BATCH
-      applyBatch(buf, dv);
+      applyBatch(buf, dv, shown);
       break;
-    case 3: {
-      // STATS
-      const fps = dv.getUint32(1, true);
-      const kbps = dv.getUint32(5, true);
-      const rate = kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mb/s` : `${kbps} kb/s`;
-      $("tb-stats").textContent = `${fbW}×${fbH} · ${fps} fps · ${rate}`;
+    case 3: // STATS
+      $("tb-stats").textContent = statsText(fbW, fbH, dv.getUint32(1, true), dv.getUint32(5, true));
       break;
-    }
     case 4: // BELL
       stage.classList.remove("bell");
       void stage.offsetWidth;
@@ -523,12 +692,55 @@ function onEvent(buf: ArrayBuffer) {
     case 5: // CLOSED
       inSession = false;
       releaseAllKeys();
+      if (active) {
+        active.connected = false;
+        active.closed = utf8.decode(new Uint8Array(buf, 1));
+        renderTabs();
+      }
       showOverlay("Disconnected", utf8.decode(new Uint8Array(buf, 1)), false);
       break;
   }
 }
 
-function applyBatch(buf: ArrayBuffer, dv: DataView) {
+/** Keeps a tab in the background up to date, so it's current when shown. */
+function onBackgroundEvent(t: Tab, buf: ArrayBuffer) {
+  const dv = new DataView(buf);
+  const resize = (w: number, h: number) => {
+    if (w === t.fbW && h === t.fbH) return;
+    t.fbW = t.fb.width = w;
+    t.fbH = t.fb.height = h;
+    const g = t.fb.getContext("2d")!;
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, w, h);
+  };
+  switch (dv.getUint8(0)) {
+    case 1:
+      resize(dv.getUint16(1, true), dv.getUint16(3, true));
+      break;
+    case 2:
+      applyBatch(buf, dv, {
+        canvas: t.fb,
+        ctx: t.fb.getContext("2d")!,
+        resize,
+        cursor: (px, hx, hy, w, h) => (t.cursor = { px: new Uint8ClampedArray(px), hx, hy, w, h }),
+        screens: (list) => {
+          t.screens = list;
+          if (t.view.screen >= list.length) t.view.screen = -1;
+        },
+      });
+      break;
+    case 3:
+      t.stats = statsText(t.fbW, t.fbH, dv.getUint32(1, true), dv.getUint32(5, true));
+      break;
+    case 5:
+      t.connected = false;
+      t.closed = utf8.decode(new Uint8Array(buf, 1));
+      renderTabs();
+      break;
+  }
+}
+
+function applyBatch(buf: ArrayBuffer, dv: DataView, s: Surface) {
   const count = dv.getUint32(1, true);
   let o = 5;
   for (let i = 0; i < count; i++) {
@@ -541,28 +753,28 @@ function applyBatch(buf: ArrayBuffer, dv: DataView) {
     switch (kind) {
       case 0: {
         const len = w * h * 4;
-        if (w && h) ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, o, len), w, h), x, y);
+        if (w && h) s.ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, o, len), w, h), x, y);
         o += len;
         break;
       }
       case 1: {
         const sx = dv.getUint16(o, true);
         const sy = dv.getUint16(o + 2, true);
-        if (w && h) ctx.drawImage(canvas, sx, sy, w, h, x, y, w, h);
+        if (w && h) s.ctx.drawImage(s.canvas, sx, sy, w, h, x, y, w, h);
         o += 4;
         break;
       }
       case 2:
-        ctx.fillStyle = `rgb(${dv.getUint8(o)},${dv.getUint8(o + 1)},${dv.getUint8(o + 2)})`;
-        ctx.fillRect(x, y, w, h);
+        s.ctx.fillStyle = `rgb(${dv.getUint8(o)},${dv.getUint8(o + 1)},${dv.getUint8(o + 2)})`;
+        s.ctx.fillRect(x, y, w, h);
         o += 4;
         break;
       case 3:
-        resizeFb(w, h);
+        s.resize(w, h);
         break;
       case 4: {
         const len = w * h * 4;
-        setCursor(new Uint8ClampedArray(buf, o, len), x, y, w, h);
+        s.cursor(new Uint8ClampedArray(buf, o, len), x, y, w, h);
         o += len;
         break;
       }
@@ -572,7 +784,7 @@ function applyBatch(buf: ArrayBuffer, dv: DataView) {
         for (let k = 0; k < x; k++, o += 8) {
           list.push({ x: dv.getUint16(o, true), y: dv.getUint16(o + 2, true), w: dv.getUint16(o + 4, true), h: dv.getUint16(o + 6, true) });
         }
-        setScreens(list);
+        s.screens(list);
         break;
       }
     }
@@ -590,9 +802,18 @@ function resizeFb(w: number, h: number) {
   layout();
 }
 
+const shown: Surface = {
+  canvas,
+  ctx,
+  resize: (w, h) => resizeFb(w, h),
+  cursor: (px, hx, hy, w, h) => setCursor(px, hx, hy, w, h),
+  screens: (list) => setScreens(list),
+};
+
 const cursorCanvas = document.createElement("canvas");
 let lastCursor: { url: string; w: number; h: number; hx: number; hy: number } | null = null;
 function setCursor(px: Uint8ClampedArray, hx: number, hy: number, w: number, h: number) {
+  cursorRaw = { px: new Uint8ClampedArray(px), hx, hy, w, h };
   if (!w || !h) {
     canvas.style.cursor = "none";
     lastCursor = null;
@@ -676,8 +897,8 @@ let pos = { x: 0, y: 0 };
 let movePending = false;
 
 const send = {
-  pointer: (m: number, x: number, y: number) => invoke("pointer", { mask: m, x, y }),
-  key: (down: boolean, keysym: number) => invoke("key", { down, keysym }),
+  pointer: (m: number, x: number, y: number) => active && invoke("pointer", { sid: active.sid, mask: m, x, y }),
+  key: (down: boolean, keysym: number) => active && invoke("key", { sid: active.sid, down, keysym }),
 };
 
 function fbPos(e: MouseEvent) {
@@ -819,7 +1040,7 @@ const soft = initSoftKeyboard({
   active: () => inSession,
 });
 window.addEventListener("focus", () => {
-  if (inSession) invoke("push_clipboard");
+  if (inSession && active) invoke("push_clipboard", { sid: active.sid });
 });
 
 // ───────────────────────── Toolbar & overlay ─────────────────────────
@@ -827,19 +1048,16 @@ window.addEventListener("focus", () => {
 const toolbar = $("toolbar");
 let toolbarTimer = 0;
 
-const sessionCtrls = $("session-ctrls");
 function showToolbar() {
   toolbar.classList.add("show");
-  sessionCtrls.classList.add("show");
   clearTimeout(toolbarTimer);
   toolbarTimer = window.setTimeout(() => {
     if (!toolbar.matches(":hover")) toolbar.classList.remove("show");
-    if (!sessionCtrls.matches(":hover")) sessionCtrls.classList.remove("show");
   }, 2500);
 }
 
 $("session").addEventListener("mousemove", (e) => {
-  if (e.clientY < 10) showToolbar();
+  if (e.clientY - $("session").getBoundingClientRect().top < 10) showToolbar();
 });
 toolbar.addEventListener("mouseleave", showToolbar);
 
@@ -880,6 +1098,9 @@ function shortcut(e: KeyboardEvent) {
     KeyM: nextScreen,
     KeyQ: endSession,
     KeyN: () => !plat.mobile && openInNewWindow(null),
+    KeyT: () => !plat.mobile && showHome(),
+    ArrowLeft: () => stepTab(-1),
+    ArrowRight: () => stepTab(1),
     Slash: openShortcuts,
   };
   const fn = actions[e.code];
@@ -912,7 +1133,6 @@ $("tb-screen").addEventListener("click", () => {
   nextScreen();
   canvas.focus();
 });
-$("tb-newwin").addEventListener("click", () => openInNewWindow(null));
 $("tb-help").addEventListener("click", openShortcuts);
 
 function showOverlay(title: string, msg: string, busy: boolean) {
@@ -928,13 +1148,14 @@ function hideOverlay() {
 
 $("overlay-back").addEventListener("click", endSession);
 $("overlay-retry").addEventListener("click", async () => {
-  if (!lastConnect) return;
-  const { t, username, password, quality: q } = lastConnect;
-  showOverlay("Reconnecting…", t.label, true);
+  const tab = active;
+  if (!tab?.lastConnect) return;
+  const { username, password, quality: q } = tab.lastConnect;
+  showOverlay("Reconnecting…", tab.target.label, true);
   try {
-    await startSession(t, username, password, q);
+    await startSession(tab.target, username, password, q, tab);
   } catch (err) {
-    showOverlay("Couldn't reconnect", String(err), false);
+    if (active === tab) showOverlay("Couldn't reconnect", String(err), false);
   }
 });
 
@@ -1112,8 +1333,9 @@ function saveMachine() {
     relay,
   });
   if (relay) localStorage.setItem("glance.relay.last", relay);
-  if (view.host === t.host) {
-    loadView(t.host);
+  for (const tab of tabs) if (tab.target.host === t.host) tab.view = viewFor(t.host);
+  if (active?.target.host === t.host) {
+    Object.assign(view, viewFor(t.host));
     syncToggles();
   }
   renderPeers();
@@ -1222,7 +1444,7 @@ async function initBackground() {
     showAuto();
   });
   // Hidden to the tray: leave any machine this window was showing.
-  listen("hidden-to-tray", () => inSession && endSession());
+  listen("hidden-to-tray", endAll);
 
   // The relay setting used to live in localStorage: move it over once.
   if (localStorage.getItem("glance.relay") !== null) {
@@ -1438,6 +1660,8 @@ function openShortcuts() {
       row(`${chord} + S`, "Fit to window / actual pixels"),
       row(`${chord} + V`, "View only on/off"),
       row(`${chord} + M`, "Next monitor (when the machine has several)"),
+      row(`${chord} + T`, "Connect another machine in a new tab"),
+      row(`${chord} + ← / →`, "Previous / next tab"),
       row(`${chord} + N`, "New window"),
       row(`${chord} + Q`, "Disconnect"),
       row(`${chord} + /`, "This list"),
@@ -1478,7 +1702,6 @@ async function boot() {
   $("tb-cmd").classList.toggle("hidden", plat.os === "macos" || plat.mobile);
   $("m-cmd-row").classList.toggle("hidden", plat.os === "macos" || plat.mobile);
   $("tb-full").classList.toggle("hidden", plat.mobile);
-  $("tb-newwin").classList.toggle("hidden", plat.mobile);
   $("tb-kbd").classList.toggle("hidden", !plat.mobile);
   document.querySelectorAll(".desktop-only").forEach((e) => e.classList.toggle("hidden", plat.mobile));
 
@@ -1495,7 +1718,7 @@ async function boot() {
     mobile: plat.mobile,
     // Only the main window checks for updates.
     checks: isMainWindow,
-    busy: () => inSession || $<HTMLDialogElement>("login").open,
+    busy: () => tabs.length > 0 || $<HTMLDialogElement>("login").open,
   });
   initBackground();
   initSharing();
