@@ -168,10 +168,25 @@
         </div>
       </div>
 
+      <div class="field hidden" id="mac-share-field">
+        <span>Screen sharing on this Mac</span>
+        <div class="hint" id="mac-share-status">Checking…</div>
+        <div class="upd-row">
+          <button type="button" class="btn hidden" id="mac-share-on">Turn on…</button>
+          <button type="button" class="btn" id="mac-share-open">Open Sharing settings</button>
+        </div>
+      </div>
+
       <div class="field desktop-only" id="relay-field">
         <span>Wake relay</span>
         <label class="check"><input id="relay-on" type="checkbox" /><span>Let devices on my tailnet use this computer to wake machines on its network</span></label>
         <div class="hint" id="relay-status"></div>
+      </div>
+
+      <div class="field desktop-only" id="autostart-field">
+        <span>Start at sign-in</span>
+        <label class="check"><input id="autostart-on" type="checkbox" /><span>Start Glance in the background when I sign in</span></label>
+        <div class="hint" id="autostart-status"></div>
       </div>
 
       <div class="field">

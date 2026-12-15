@@ -1,0 +1,16 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "Glance",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 720,
+        "minHeight": 480,
+        "backgroundColor": "#0f1115",
+        "label": "main",
+        "visible": false
+      }
+    ]
+  }
+}

@@ -9,6 +9,7 @@
         "minHeight": 480,
         "backgroundColor": "#0f1115",
         "label": "main",
+        "visible": false,
         "decorations": false,
         "shadow": true
       }
