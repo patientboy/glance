@@ -33,11 +33,21 @@ fn tailscale_exe() -> String {
         .unwrap_or_else(|| "tailscale".to_string())
 }
 
+/// A command for the Tailscale CLI. The macOS app bundle's binary is both the GUI and the CLI,
+/// and picks by looking at its environment: launched from Finder or the Dock, Glance has almost
+/// none, so the binary would try to start the GUI and print a plain-text error to stdout instead
+/// of running the command. `TAILSCALE_BE_CLI` forces CLI mode; other platforms ignore it.
+fn tailscale_cmd() -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(tailscale_exe());
+    cmd.env("TAILSCALE_BE_CLI", "1");
+    cmd
+}
+
 pub async fn peers() -> Result<Vec<Peer>, String> {
     if cfg!(any(target_os = "android", target_os = "ios")) {
         return Err("Tailnet discovery isn't available on phones. Add machines by address.".into());
     }
-    let mut cmd = tokio::process::Command::new(tailscale_exe());
+    let mut cmd = tailscale_cmd();
     cmd.args(["status", "--json"]);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flash
@@ -84,7 +94,10 @@ fn to_peer(p: &Value) -> Option<Peer> {
 
 /// Runs a command without a console window and returns stdout, or stderr as the error.
 pub async fn run(exe: &str, args: &[&str]) -> Result<String, String> {
-    let mut cmd = tokio::process::Command::new(exe);
+    run_cmd(tokio::process::Command::new(exe), exe, args).await
+}
+
+async fn run_cmd(mut cmd: tokio::process::Command, exe: &str, args: &[&str]) -> Result<String, String> {
     cmd.args(args);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
@@ -101,7 +114,7 @@ pub async fn tailscale(args: &[&str]) -> Result<String, String> {
     if cfg!(any(target_os = "android", target_os = "ios")) {
         return Err("This needs the Tailscale command-line tool, which phones don't have.".into());
     }
-    run(&tailscale_exe(), args).await
+    run_cmd(tailscale_cmd(), "tailscale", args).await
 }
 
 /// Sends files to a machine with Taildrop (`tailscale file cp`). On the receiving end they
