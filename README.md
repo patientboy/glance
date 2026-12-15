@@ -37,8 +37,10 @@ starts from your tailnet instead.
   Ctrl+C/V/Z/Tab behave the way your hands expect.
 - **Per-machine settings.** Name, scaling, Ctrl → ⌘ and view-only are remembered for each
   machine (card menu ⋯ → *Machine settings*).
-- **Several machines at once.** Ctrl-click (or middle-click) a machine, or use the toolbar's
-  new-window button, to open it in its own window.
+- **Several machines at once, in tabs.** Each machine you connect to opens as a tab at the top
+  of the window; **+** connects another, and Ctrl+Alt+Shift+← / → switches between them. The
+  tab bar also moves the window. Ctrl-click (or middle-click) a machine to open it in a window
+  of its own instead.
 - **Multiple monitors.** When the remote machine has several screens, pick one from the
   toolbar or press Ctrl+Alt+Shift+M to step through them.
 - **View-only mode** for watching without touching, and a **shortcut sheet**
