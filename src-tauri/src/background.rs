@@ -26,6 +26,7 @@ const TRAY: &str = "glance";
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub relay: bool,
+    pub share: crate::share::ShareSettings,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -60,9 +61,28 @@ impl Background {
     }
 }
 
+/// The saved settings.
+pub fn settings<R: Runtime>(app: &AppHandle<R>) -> Settings {
+    app.state::<Background>().settings.lock().unwrap().clone()
+}
+
+/// Changes and saves the settings.
+pub fn update_settings<R: Runtime>(app: &AppHandle<R>, f: impl FnOnce(&mut Settings)) {
+    let bg = app.state::<Background>();
+    f(&mut bg.settings.lock().unwrap());
+    bg.save();
+    sync_tray(app);
+}
+
 /// Is Glance set to keep running when its window closes?
 pub fn keeps_running<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.state::<Background>().settings.lock().unwrap().relay || autostart_enabled(app)
+    let s = settings(app);
+    s.relay || s.share.enabled || autostart_enabled(app)
+}
+
+/// Turns on start at sign-in (when sharing is first turned on).
+pub fn enable_autostart<R: Runtime>(app: &AppHandle<R>) {
+    let _ = app.autolaunch().enable();
 }
 
 fn autostart_enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -85,6 +105,7 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     if bg.settings.lock().unwrap().relay {
         start_relay(app);
     }
+    crate::share::apply(app);
     sync_tray(app);
 
     let hidden = std::env::args().any(|a| a == BACKGROUND_ARG);
@@ -166,12 +187,19 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     let Ok(menu) = tray_menu(app) else { return };
+    let viewers = crate::share::viewer_count(app);
+    let tip = match viewers {
+        0 => "Glance".to_string(),
+        1 => "Glance · someone is viewing this screen".to_string(),
+        n => format!("Glance · {n} people are viewing this screen"),
+    };
     if let Some(tray) = app.tray_by_id(TRAY) {
         let _ = tray.set_menu(Some(menu));
+        let _ = tray.set_tooltip(Some(tip));
         return;
     }
     let mut b = TrayIconBuilder::with_id(TRAY)
-        .tooltip("Glance")
+        .tooltip(tip)
         .menu(&menu)
         // macOS menu-bar icons open their menu on click; on Windows a click opens the window.
         .show_menu_on_left_click(cfg!(target_os = "macos"))
@@ -180,6 +208,11 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>) {
             "relay" => {
                 let on = !app.state::<Background>().settings.lock().unwrap().relay;
                 set_relay(app, on);
+            }
+            "share" => {
+                update_settings(app, |s| s.share.enabled = !s.share.enabled);
+                crate::share::apply(app);
+                let _ = app.emit("share-settings", settings(app).share);
             }
             "quit" => app.exit(0),
             _ => {}
@@ -199,11 +232,15 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let relay_on = app.state::<Background>().settings.lock().unwrap().relay;
+    let s = settings(app);
     let open = MenuItem::with_id(app, "open", "Open Glance", true, None::<&str>)?;
-    let relay = CheckMenuItem::with_id(app, "relay", "Wake relay", true, relay_on, None::<&str>)?;
+    let relay = CheckMenuItem::with_id(app, "relay", "Wake relay", true, s.relay, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Glance", true, None::<&str>)?;
+    if crate::share::available() {
+        let share = CheckMenuItem::with_id(app, "share", "Share this computer", true, s.share.enabled, None::<&str>)?;
+        return Menu::with_items(app, &[&open, &share, &relay, &sep, &quit]);
+    }
     Menu::with_items(app, &[&open, &relay, &sep, &quit])
 }
 

@@ -1260,3 +1260,29 @@ kbd {
   font: 12px "Cascadia Mono", Consolas, monospace;
   color: var(--text);
 }
+
+/* Share this computer */
+.share-banner {
+  background: rgba(46, 204, 113, 0.12);
+  border-bottom-color: rgba(46, 204, 113, 0.3);
+}
+.share-banner > svg {
+  color: #2ecc71;
+}
+.share-banner #share-text {
+  flex: 1;
+  font-weight: 550;
+}
+.share-more {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+.share-more .upd-row input {
+  flex: 1;
+}
+#share-ask-text {
+  margin: 4px 0 16px;
+  line-height: 1.5;
+}

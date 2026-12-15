@@ -3,6 +3,8 @@ mod background;
 mod host;
 mod mac_sharing;
 mod rfb;
+#[cfg(desktop)]
+mod share;
 mod tailscale;
 mod wake;
 
@@ -193,6 +195,36 @@ async fn wake(relay: Option<String>, ip: Option<String>, mac: Option<String>) ->
     }
 }
 
+/// Phones can't share their screen (the UI hides it).
+#[cfg(mobile)]
+mod share {
+    use serde_json::Value;
+    #[tauri::command]
+    pub fn share_status() -> Value {
+        serde_json::json!({ "available": false, "enabled": false, "viewers": [] })
+    }
+    #[tauri::command]
+    pub fn share_settings() -> Value {
+        Value::Null
+    }
+    #[tauri::command]
+    pub fn share_set(_settings: Value) -> Value {
+        share_status()
+    }
+    #[tauri::command]
+    pub fn share_set_password(_password: Option<String>) -> Result<(), String> {
+        Err("Not available on phones".into())
+    }
+    #[tauri::command]
+    pub fn share_answer(_id: u64, _allow: bool) {}
+    #[tauri::command]
+    pub fn share_disconnect(_id: u64) {}
+    #[tauri::command]
+    pub fn share_monitors() -> Vec<()> {
+        Vec::new()
+    }
+}
+
 /// Phones: no wake relay, no start at sign-in (the UI hides both).
 #[cfg(mobile)]
 mod background {
@@ -266,7 +298,8 @@ pub fn run() {
         // In-app updates (phones update through their store or a sideload).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .manage(background::Background::default());
+        .manage(background::Background::default())
+        .manage(share::Sharing::default());
     let app = builder
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
@@ -307,6 +340,13 @@ pub fn run() {
             background::relay_set,
             background::autostart_get,
             background::autostart_set,
+            share::share_status,
+            share::share_settings,
+            share::share_set,
+            share::share_set_password,
+            share::share_answer,
+            share::share_disconnect,
+            share::share_monitors,
             mac_sharing::mac_sharing_status,
             mac_sharing::mac_sharing_enable,
             mac_sharing::mac_sharing_open,

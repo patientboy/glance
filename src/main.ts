@@ -1230,8 +1230,153 @@ async function initBackground() {
     localStorage.removeItem("glance.relay");
   }
   showRelay(await invoke<RelayStatus>("relay_status"));
-  autoBox.checked = await invoke<boolean>("autostart_get").catch(() => false);
-  showAuto();
+  const readAuto = async () => {
+    autoBox.checked = await invoke<boolean>("autostart_get").catch(() => false);
+    showAuto();
+  };
+  // Turning on sharing also turns this on, and it can change in the system's settings.
+  document.querySelectorAll("[data-settings]").forEach((b) => b.addEventListener("click", readAuto));
+  await readAuto();
+}
+
+type ShareSettings = {
+  enabled: boolean;
+  others: boolean;
+  viewOnly: boolean;
+  monitor: number;
+  port: number;
+  hasPassword: boolean;
+  autostartOffered: boolean;
+};
+type ShareViewer = { id: number; login: string; device: string; ip: string; since: number };
+type ShareStatus = { available: boolean; enabled: boolean; address?: string | null; error?: string | null; viewers: ShareViewer[] };
+
+/** Windows: share this computer's screen with devices on the tailnet. */
+async function initSharing() {
+  if (plat.mobile || !isMainWindow) return;
+  const status0 = await invoke<ShareStatus>("share_status").catch(() => null);
+  if (!status0?.available) return;
+  $("share-field").classList.remove("hidden");
+  const onBox = $<HTMLInputElement>("share-on");
+  const hint = $("share-status");
+  const more = $("share-more");
+  const whoBtns = [...document.querySelectorAll<HTMLButtonElement>("#share-who button")];
+  const monSeg = $("share-monitor");
+  const viewOnly = $<HTMLInputElement>("share-viewonly");
+  const pass = $<HTMLInputElement>("share-pass");
+  const banner = $("share-banner");
+  let settings = await invoke<ShareSettings>("share_settings");
+
+  const who = (v: ShareViewer) => `${v.login.split("@")[0] || "Someone"} (${v.device || v.ip})`;
+  const showStatus = (st: ShareStatus) => {
+    onBox.checked = st.enabled;
+    more.classList.toggle("hidden", !st.enabled);
+    if (!st.enabled) {
+      hint.textContent = "Off. Turn it on to connect to this computer from your other devices with Glance.";
+      hint.className = "hint";
+    } else if (st.address) {
+      const n = st.viewers.length;
+      hint.textContent =
+        `On at ${st.address}, reachable only through Tailscale. ` +
+        (n ? `${n === 1 ? "1 person is" : `${n} people are`} viewing.` : "Nobody is viewing.");
+      hint.className = "hint ok";
+    } else if (st.error) {
+      hint.textContent = `Waiting to start: ${st.error} Glance keeps trying.`;
+      hint.className = "hint err";
+    } else {
+      hint.textContent = "Starting…";
+      hint.className = "hint";
+    }
+    // Banner: who is viewing, with a way to disconnect them.
+    if (st.viewers.length) {
+      $("share-text").textContent =
+        st.viewers.length === 1
+          ? `${who(st.viewers[0])} is viewing this screen`
+          : `${st.viewers.map(who).join(", ")} are viewing this screen`;
+      banner.dataset.ids = st.viewers.map((v) => v.id).join(",");
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+  };
+  const showSettings = () => {
+    whoBtns.forEach((b) => b.classList.toggle("active", (b.dataset.who === "others") === settings.others));
+    viewOnly.checked = settings.viewOnly;
+    pass.placeholder = settings.hasPassword
+      ? "A password is set. Type a new one, or leave empty and Save to remove it"
+      : "Password for other VNC viewers (optional)";
+    [...monSeg.children].forEach((b) => b.classList.toggle("active", Number((b as HTMLElement).dataset.i) === settings.monitor));
+  };
+  const save = async (patch: Partial<ShareSettings>) => {
+    settings = { ...settings, ...patch };
+    showStatus(await invoke<ShareStatus>("share_set", { settings }));
+    settings = await invoke<ShareSettings>("share_settings");
+    showSettings();
+  };
+
+  const monitors = await invoke<{ index: number; label: string }[]>("share_monitors").catch(() => []);
+  if (monitors.length > 1) {
+    monSeg.classList.remove("hidden");
+    for (const m of monitors) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.i = String(m.index);
+      b.textContent = m.label;
+      b.addEventListener("click", () => save({ monitor: m.index }));
+      monSeg.append(b);
+    }
+  }
+
+  onBox.addEventListener("change", () => save({ enabled: onBox.checked }));
+  whoBtns.forEach((b) => b.addEventListener("click", () => save({ others: b.dataset.who === "others" })));
+  viewOnly.addEventListener("change", () => save({ viewOnly: viewOnly.checked }));
+  $("share-pass-save").addEventListener("click", async () => {
+    try {
+      await invoke("share_set_password", { password: pass.value || null });
+      toast(pass.value ? "Password saved." : "Password removed.", "ok");
+      pass.value = "";
+    } catch (e) {
+      toast(`Couldn't save the password: ${e}`, "err");
+    }
+    settings = await invoke<ShareSettings>("share_settings");
+    showSettings();
+  });
+  $("share-stop").addEventListener("click", () => {
+    for (const id of (banner.dataset.ids ?? "").split(",").filter(Boolean)) invoke("share_disconnect", { id: Number(id) });
+  });
+
+  // Someone who isn't one of your devices wants in.
+  const ask = $<HTMLDialogElement>("share-ask");
+  let asking: number | null = null;
+  const answer = (allow: boolean) => {
+    if (asking !== null) invoke("share_answer", { id: asking, allow });
+    asking = null;
+    ask.close();
+  };
+  $("share-allow").addEventListener("click", () => answer(true));
+  $("share-deny").addEventListener("click", () => answer(false));
+  ask.addEventListener("cancel", () => answer(false));
+  listen<{ id: number; login: string; device: string }>("share-request", (e) => {
+    if (asking !== null) invoke("share_answer", { id: asking, allow: false });
+    asking = e.payload.id;
+    $("share-ask-text").textContent = `${e.payload.login} wants to view and control this computer from ${e.payload.device}. If you don't answer within 30 seconds, they're turned away.`;
+    if (!ask.open) ask.showModal();
+    appWindow.setFocus().catch(() => {});
+  });
+  listen<number>("share-request-closed", (e) => {
+    if (asking === e.payload) {
+      asking = null;
+      ask.close();
+    }
+  });
+
+  listen<ShareStatus>("share-status", (e) => showStatus(e.payload));
+  listen<ShareSettings>("share-settings", async () => {
+    settings = await invoke<ShareSettings>("share_settings");
+    showSettings();
+  });
+  showSettings();
+  showStatus(await invoke<ShareStatus>("share_status"));
 }
 
 /** macOS: Screen Sharing on this Mac, so other devices can connect to it. */
@@ -1353,6 +1498,7 @@ async function boot() {
     busy: () => inSession || $<HTMLDialogElement>("login").open,
   });
   initBackground();
+  initSharing();
   initMacSharing();
   if (plat.discovery) {
     loadPeers();
