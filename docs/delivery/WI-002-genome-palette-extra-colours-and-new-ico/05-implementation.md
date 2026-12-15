@@ -55,5 +55,5 @@ Built to `02-design.md` with the UX review's UX-1 to UX-5 and the security condi
 ## Not verified
 
 The phone icon step only runs in a full Build workflow (not on this pull request's checks); no
-device or emulator. Linux icons generated but untested (owner accepted; REL-02). Not tried in the
+device or emulator. Linux icons generated but untested (owner accepted; REL-04). Not tried in the
 real Tauri window or at high DPI.

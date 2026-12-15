@@ -21,7 +21,7 @@ checked. Evidence names tests, commands or work items.
 | SEC-07 | P0 | Server identity for Apple ARD and VNC-password logins (W-03): warn before sending credentials to an unpinned server over these, or prefer encrypted logins when offered; decide with the owner (it changes what Mac users see) | Design and owner decision first | not started | source-confirmed by the security review | — |
 | SEC-08 | P2 | Remember one identity per login family per server (a server offering both RSA-AES and VeNCrypt), and tell the person once when the trust file couldn't be read | — | not started | review finding (R-2, F-3) | — |
 | REL-01 | P1 | Harden `build.yml`: pin actions by commit, a top-level `permissions: contents: read` (write only where the release job needs it), `persist-credentials: false` in jobs that later hold signing secrets | All `uses:` pinned with a version comment; least-privilege token; no persisted credentials (from the WI-002 security review) | not started | — | — |
-| REL-02 | P3 | Build Linux in CI | A Linux job builds the AppImage/deb so the Linux icon and app are checked (owner accepted Linux untested in WI-002) |
+| REL-04 | P3 | Build Linux in CI | A Linux job builds the AppImage/deb so the Linux icon and app are checked (owner accepted Linux untested in WI-002) |
 | REL-02 | P2 | Dependency licence and advisory checks in CI | `cargo deny` or equivalent, `npm audit` policy | not started | — | — |
 | REL-03 | P1 | Format the Rust code and gate `cargo fmt --check`; then `clippy -D warnings` | Both in `checks.yml` | not started | — | — |
 | QA-01 | P1 | TypeScript unit tests for UI logic (trust prompt, credential flow, prefs) | A test runner in CI; tests for the flows named | not started | — | Needs a dependency decision |
