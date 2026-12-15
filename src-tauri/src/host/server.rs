@@ -12,6 +12,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use super::encode::{self, Zrle};
+use super::tight::{self, Tight};
 use super::fb::{Cursor, Pending, Rect, Screen, ViewerHandle};
 use super::pixel::PixelFormat;
 use crate::rfb::auth::vnc_response;
@@ -19,8 +20,9 @@ use crate::rfb::io::Rd;
 
 const CURSOR: i32 = -239;
 const DESKTOP_SIZE: i32 = -223;
-/// At most this many updates a second to one viewer.
+/// At most 30 updates a second to one viewer; slower when its connection can't keep up.
 const MIN_INTERVAL: Duration = Duration::from_millis(33);
+const MAX_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Where a viewer's keys, pointer and clipboard go.
 pub trait Input: Send + Sync {
@@ -214,34 +216,58 @@ struct Encoders {
     /// The viewer's encodings, in its order of preference.
     encodings: Vec<i32>,
     zrle: Zrle,
+    tight: Tight,
+    /// JPEG quality (Tight) when the viewer sent a quality level.
+    jpeg: Option<u8>,
 }
 
 impl Encoders {
+    fn new() -> Self {
+        Self { pf: PixelFormat::NATIVE, encodings: Vec::new(), zrle: Zrle::new(6), tight: Tight::new(6), jpeg: None }
+    }
     fn supports(&self, e: i32) -> bool {
         self.encodings.contains(&e)
     }
-    /// The first encoding the viewer prefers that we can produce.
+    fn set_encodings(&mut self, list: Vec<i32>) {
+        // Pseudo-encodings: JPEG quality level 0–9 (-32…-23) and compression level 0–9 (-256…-247).
+        self.jpeg = list.iter().find(|e| (-32..=-23).contains(*e)).map(|e| tight::jpeg_quality(e + 32));
+        let level = list.iter().find(|e| (-256..=-247).contains(*e)).map(|e| (e + 256) as u32);
+        if let Some(level) = level {
+            self.tight.set_level(level);
+        }
+        self.encodings = list;
+    }
+    /// The first encoding the viewer prefers that we can produce for its pixel format.
     fn pick(&self) -> i32 {
-        self.encodings.iter().copied().find(|e| matches!(*e, encode::ZRLE)).unwrap_or(encode::RAW)
+        let tight_ok = self.pf.tight_rgb();
+        self.encodings
+            .iter()
+            .copied()
+            .find(|e| *e == encode::ZRLE || (*e == tight::TIGHT && tight_ok))
+            .unwrap_or(encode::RAW)
     }
 }
 
 async fn update_loop<W: AsyncWrite + Unpin>(mut w: W, viewer: ViewerHandle, mut rx: mpsc::UnboundedReceiver<Ctl>) -> Result<()> {
-    let mut enc = Encoders { pf: PixelFormat::NATIVE, encodings: Vec::new(), zrle: Zrle::new(6) };
+    let mut enc = Some(Encoders::new());
     let mut want: Option<Rect> = None;
     let mut last = Instant::now() - MIN_INTERVAL;
-    let apply = |c: Ctl, want: &mut Option<Rect>, enc: &mut Encoders| match c {
-        Ctl::Format(pf) => {
-            enc.pf = pf;
-            // Everything already sent is in the old format: resend it all.
-            viewer.mark(Rect::new(0, 0, u16::MAX, u16::MAX));
-        }
-        Ctl::Encodings(list) => enc.encodings = list,
-        Ctl::Request { incremental, rect } => {
-            if !incremental {
-                viewer.mark(rect);
+    let mut interval = MIN_INTERVAL;
+    let apply = |c: Ctl, want: &mut Option<Rect>, enc: &mut Option<Encoders>| {
+        let enc = enc.as_mut().expect("encoders are back after each update");
+        match c {
+            Ctl::Format(pf) => {
+                enc.pf = pf;
+                // Everything already sent is in the old format: resend it all.
+                viewer.mark(Rect::new(0, 0, u16::MAX, u16::MAX));
             }
-            *want = Some(rect);
+            Ctl::Encodings(list) => enc.set_encodings(list),
+            Ctl::Request { incremental, rect } => {
+                if !incremental {
+                    viewer.mark(rect);
+                }
+                *want = Some(rect);
+            }
         }
     };
     loop {
@@ -273,7 +299,7 @@ async fn update_loop<W: AsyncWrite + Unpin>(mut w: W, viewer: ViewerHandle, mut 
             }
             continue;
         }
-        let next = last + MIN_INTERVAL;
+        let next = last + interval;
         if Instant::now() < next {
             tokio::time::sleep_until(tokio::time::Instant::from_std(next)).await;
         }
@@ -281,10 +307,20 @@ async fn update_loop<W: AsyncWrite + Unpin>(mut w: W, viewer: ViewerHandle, mut 
         if p.is_empty() {
             continue; // only clipboard text was waiting
         }
-        let msg = update_message(&p, &mut enc);
+        // Encoding is CPU work: keep it off the async threads.
+        let mut e = enc.take().expect("encoders");
+        let (msg, e) = tokio::task::spawn_blocking(move || {
+            let m = update_message(&p, &mut e);
+            (m, e)
+        })
+        .await?;
+        enc = Some(e);
+        let started = Instant::now();
         w.write_all(&msg).await?;
         w.flush().await?;
         last = Instant::now();
+        // A slow write means the connection is backed up: space updates out to match.
+        interval = (last - started).mul_f32(1.5).clamp(MIN_INTERVAL, MAX_INTERVAL);
         want = None;
     }
 }
@@ -311,10 +347,21 @@ fn update_message(p: &Pending, enc: &mut Encoders) -> Vec<u8> {
     }
     let e = enc.pick();
     for (r, px) in &p.rects {
-        head(&mut body, *r, e);
         match e {
-            encode::ZRLE => enc.zrle.encode(&enc.pf, r.w as usize, r.h as usize, px, &mut body),
-            _ => encode::raw(&enc.pf, px, &mut body),
+            tight::TIGHT => {
+                for (sub, data) in enc.tight.encode(*r, px, enc.jpeg) {
+                    head(&mut body, sub, e);
+                    body.extend(data);
+                }
+            }
+            encode::ZRLE => {
+                head(&mut body, *r, e);
+                enc.zrle.encode(&enc.pf, r.w as usize, r.h as usize, px, &mut body);
+            }
+            _ => {
+                head(&mut body, *r, e);
+                encode::raw(&enc.pf, px, &mut body);
+            }
         }
     }
     let mut msg = Vec::with_capacity(body.len() + 4);

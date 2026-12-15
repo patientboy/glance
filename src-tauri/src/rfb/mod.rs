@@ -542,7 +542,7 @@ async fn hextile<R: AsyncRead + Unpin>(rd: &mut Rd<R>, w: usize, h: usize) -> Re
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn tight<R: AsyncRead + Unpin>(
+pub(crate) async fn tight<R: AsyncRead + Unpin>(
     rd: &mut Rd<R>,
     dec: &mut Decoders,
     batch: &mut Batch,
