@@ -1,36 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1e2230"/>
-      <stop offset="1" stop-color="#0f1115"/>
-    </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#9db2ff" stop-opacity="0.9"/>
-      <stop offset="0.5" stop-color="#6d8bff" stop-opacity="0.25"/>
-      <stop offset="1" stop-color="#4b5bd6" stop-opacity="0.7"/>
-    </linearGradient>
-    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#8fa8ff"/>
-      <stop offset="1" stop-color="#4048c8"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.55" r="0.5">
-      <stop offset="0" stop-color="#6d8bff" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#6d8bff" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff" stop-opacity="0.28"/>
-      <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
-    </linearGradient>
-  </defs>
-  <rect x="64" y="64" width="896" height="896" rx="224" fill="url(#bg)"/>
-  <rect x="70" y="70" width="884" height="884" rx="218" fill="none" stroke="url(#rim)" stroke-width="12"/>
-  <ellipse cx="512" cy="560" rx="360" ry="300" fill="url(#glow)"/>
-  <!-- screen -->
-  <rect x="222" y="300" width="580" height="420" rx="64" fill="url(#screen)"/>
-  <rect x="222" y="300" width="580" height="420" rx="64" fill="url(#gloss)"/>
-  <rect x="452" y="742" width="120" height="22" rx="11" fill="#6d8bff" opacity="0.7"/>
-  <!-- glint -->
-  <path fill="#ffffff" d="M720 196 C 728 262, 746 280, 812 288 C 746 296, 728 314, 720 380 C 712 314, 694 296, 628 288 C 694 280, 712 262, 720 196 Z"/>
-  <!-- cursor -->
-  <path d="M446 420 L446 600 L494 558 L528 630 L562 614 L528 544 L594 538 Z" fill="#ffffff"/>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="#0a0a0a"/>
+  <rect x="104" y="104" width="816" height="816" rx="180" fill="none" stroke="#2e2e2e" stroke-width="8"/>
+  <g>
+    <rect x="212" y="244" width="600" height="420" rx="72" fill="none" stroke="#ffffff" stroke-width="72"/>
+    <rect x="392" y="752" width="240" height="64" rx="32" fill="#ffffff"/>
+    <circle cx="700" cy="556" r="52" fill="#fa3603"/>
+  </g>
 </svg>

@@ -121,10 +121,10 @@ function saveView() {
 // ───────────────────────── Icons ─────────────────────────
 
 const ICONS: Record<string, string> = {
-  laptop: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>',
-  desktop: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></svg>',
-  server: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>',
-  phone: '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>',
+  laptop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><rect x="4" y="4.5" width="16" height="11" rx="2"/><line x1="2" y1="19.5" x2="22" y2="19.5"/></svg>',
+  desktop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="12" y1="16" x2="12" y2="20"/><line x1="8" y1="20" x2="16" y2="20"/></svg>',
+  server: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><rect x="4" y="3.5" width="16" height="7.5" rx="2"/><rect x="4" y="13" width="16" height="7.5" rx="2"/><path d="M8 7.25h.01M8 16.75h.01"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 18h.01"/></svg>',
 };
 const iconFor = (os = "") => {
   const o = os.toLowerCase();
@@ -664,7 +664,7 @@ function stepTab(dir: number) {
   switchTo(tabs[(i + dir + tabs.length) % tabs.length]);
 }
 
-const X_ICON = '<svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" /></svg>';
+const X_ICON = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="1.1"><line x1="2" y1="2" x2="10" y2="10"/><line x1="10" y1="2" x2="2" y2="10"/></svg>';
 function renderTabs() {
   document.documentElement.classList.toggle("tabbed", !plat.mobile && tabs.length > 0);
   $("tabs").replaceChildren(
@@ -1092,8 +1092,8 @@ $("session").addEventListener("mousemove", (e) => {
 toolbar.addEventListener("mouseleave", showToolbar);
 
 function syncToggles() {
-  $("tb-cmd").classList.toggle("on", view.ctrlIsCmd);
-  $("tb-view").classList.toggle("on", view.viewOnly);
+  setPressed($("tb-cmd"), view.ctrlIsCmd);
+  setPressed($("tb-view"), view.viewOnly);
   $("session").classList.toggle("view-only", view.viewOnly);
   syncScreenButton();
   layout();
@@ -1437,12 +1437,25 @@ function initWindowChrome() {
 // ───────────────────────── Toasts ─────────────────────────
 
 let toastTimer = 0;
+function setPressed(b: HTMLElement, on: boolean) {
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", String(on));
+}
+
 function toast(msg: string, kind: "" | "ok" | "err" = "", ms = 3500) {
   const t = $("toast");
   t.textContent = msg;
   t.className = `toast ${kind}`;
+  // Screen readers hear it once; cleared when the toast hides so the text doesn't linger.
+  // Cleared first so the same message twice is announced twice.
+  const live = $("toast-live");
+  live.textContent = "";
+  requestAnimationFrame(() => (live.textContent = msg));
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => t.classList.add("hidden"), ms);
+  toastTimer = window.setTimeout(() => {
+    t.classList.add("hidden");
+    live.textContent = "";
+  }, ms);
 }
 
 // ───────────────────────── Files (Taildrop) ─────────────────────────

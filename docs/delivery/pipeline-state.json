@@ -115,7 +115,7 @@
       "id": "WI-002",
       "title": "Genome palette, extra colours and new icons",
       "track": "standard",
-      "stage": "requirements",
+      "stage": "release",
       "folder": "WI-002-genome-palette-extra-colours-and-new-ico",
       "opened": "2026-12-15T21:19:24",
       "manifest": {
@@ -187,7 +187,38 @@
         ".github/workflows/build.yml": "148e1fb70110c514",
         ".github/workflows/checks.yml": "e66545f82d497fe7"
       },
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-15T21:22:19",
+          "from": "requirements",
+          "to": "design"
+        },
+        {
+          "at": "2026-12-15T21:26:09",
+          "from": "design",
+          "to": "security"
+        },
+        {
+          "at": "2026-12-15T21:37:40",
+          "from": "security",
+          "to": "ux"
+        },
+        {
+          "at": "2026-12-15T21:37:40",
+          "from": "ux",
+          "to": "implement"
+        },
+        {
+          "at": "2026-12-15T21:45:46",
+          "from": "implement",
+          "to": "verify"
+        },
+        {
+          "at": "2026-12-15T21:50:04",
+          "from": "verify",
+          "to": "release"
+        }
+      ]
     }
   }
 }

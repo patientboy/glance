@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!--
+    Glance app icon, concept for WI-002 (original design; owner approval pending).
+    "A glance at another screen": a white screen frame on a near-black tile, and one
+    signal-coloured disc inside it, the point you are looking at on the other machine.
+
+    Tile:   824 x 824 at (100,100), rx 184 (macOS Big Sur template grid). #0a0a0a fill,
+            8 px inner hairline #2e2e2e so the tile keeps an edge on dark taskbars and docks.
+    Frame:  centre-line rect 600 x 420 at (212,244), rx 72, stroke 72 (white).
+            Outer edge 176..848 x 208..700. At 16 px the stroke is 1.1 px; at 32 px 2.25 px.
+    Stand:  240 x 64 at (392,752), rx 32 (white). Mark is vertically centred on 512.
+    Disc:   r 52 at (700,556), Genome signal #fa3603: a small "live" light in the screen's
+            lower-right corner (owner choice B; a centred dot read as HAL 9000's eye).
+    Android adaptive foreground (app-icon-fg.svg): the "mark" group only, no tile, on a
+    transparent 1024 canvas, scaled 0.72 about (512,512) (android_fg_scale 0.72, bg_color
+    #0a0a0a). The farthest point of the mark is then 295 px from centre, inside the 313 px
+    safe circle (66 dp of 108 dp). Monochrome (themed) layer: the same group, one colour.
+    iOS: no transparency; rasterise on bg_color #0a0a0a (the OS applies its own mask).
+    No <text>, no gradients, no filters, no external references.
+  -->
+  <rect id="tile" x="100" y="100" width="824" height="824" rx="184" fill="#0a0a0a"/>
+  <rect id="tile-edge" x="104" y="104" width="816" height="816" rx="180" fill="none" stroke="#2e2e2e" stroke-width="8"/>
+  <g id="mark">
+    <rect id="frame" x="212" y="244" width="600" height="420" rx="72" fill="none" stroke="#ffffff" stroke-width="72"/>
+    <rect id="stand" x="392" y="752" width="240" height="64" rx="32" fill="#ffffff"/>
+    <circle id="glance" cx="700" cy="556" r="52" fill="#fa3603"/>
+  </g>
+  <!-- Guides for review only; hidden. Android safe circle (r 313) and keyline. -->
+  <g id="guides" display="none" fill="none" stroke="#00b3ff" stroke-width="2">
+    <circle cx="512" cy="512" r="313"/>
+    <rect x="100" y="100" width="824" height="824" rx="184"/>
+  </g>
+</svg>

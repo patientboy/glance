@@ -4,3 +4,6 @@ src-tauri/target/
 src-tauri/gen/
 # machine-local cargo settings (e.g. a target-dir outside OneDrive)
 src-tauri/.cargo/
+# tauri icon writes these when the phone projects do not exist yet; CI writes the real ones into src-tauri/gen (ADR-002)
+src-tauri/icons/android/
+src-tauri/icons/ios/

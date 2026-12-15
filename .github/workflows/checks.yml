@@ -33,6 +33,11 @@ jobs:
         run: npm run typecheck
       - name: Pipeline tool tests
         run: npm run test:pipeline
+      # Contrast, signal roles, colour literals, status distinctness, icon sources (WI-002).
+      - name: Style check
+        run: npm run check:style
+      - name: Style check tests
+        run: npm run test:style
       - name: Frontend build
         run: npm run build
 

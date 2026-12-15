@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Glance app icon (WI-002). Source for every icon: npx tauri icon src-tauri/icons/source/icon.json -->
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="#0a0a0a"/>
+  <rect x="104" y="104" width="816" height="816" rx="180" fill="none" stroke="#2e2e2e" stroke-width="8"/>
+  <g>
+    <rect x="212" y="244" width="600" height="420" rx="72" fill="none" stroke="#ffffff" stroke-width="72"/>
+    <rect x="392" y="752" width="240" height="64" rx="32" fill="#ffffff"/>
+    <circle cx="700" cy="556" r="52" fill="#fa3603"/>
+  </g>
+</svg>

@@ -12,6 +12,8 @@ goes up green. Run them from the repository root; read every output to the end.
 |---|---|---|---|
 | 1 | TypeScript | `npm run typecheck` | ~10 s |
 | 2 | Pipeline tool | `npm run test:pipeline` | ~1 s |
+| 2a | Style (contrast, signal roles, colour literals, status distinctness, icon sources) | `npm run check:style` | ~1 s |
+| 2b | Style check tests | `npm run test:style` | ~1 s |
 | 3 | Rust lint | `cargo clippy --all-targets` (in `src-tauri`) | 1-3 min |
 | 4 | Rust tests | `cargo test --lib` (in `src-tauri`) | 1-3 min |
 | 5 | Frontend build | `npm run build` | ~10 s |
@@ -21,6 +23,9 @@ On Windows, cargo is at `%USERPROFILE%\.cargo\bin\cargo.exe` if it isn't on the 
 Rules:
 - Clippy must report no **errors**. Warnings are reported, not yet a failure (21 style warnings
   existed when the gate was introduced; see `docs/process/operating-model.md`). Don't add new ones.
+- `check:style` prints every token pair and ratio in Dark and Light; read the failures at the end.
+  A new colour is a token in both blocks of `src/style.css`, never a literal; the allowlist and
+  the signal roles live in `scripts/check-style.mjs`, each with its reason.
 - `cargo fmt` is not a gate yet: the code predates it, and reformatting everything at once is a
   separate change.
 - A failing test is a defect in the change. Report the test, the assertion and what it means;

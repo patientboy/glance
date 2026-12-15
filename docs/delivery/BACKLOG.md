@@ -20,7 +20,8 @@ checked. Evidence names tests, commands or work items.
 | UX-01 | P0 | Visual system derived from the Genome reference | Token mapping recorded; shared primitives; light/dark/system; contrast checked; before/after screenshots | in progress | — | Reference inspected; mapping proposed in `docs/design/ux-guide.md`; not applied to the app yet |
 | SEC-07 | P0 | Server identity for Apple ARD and VNC-password logins (W-03): warn before sending credentials to an unpinned server over these, or prefer encrypted logins when offered; decide with the owner (it changes what Mac users see) | Design and owner decision first | not started | source-confirmed by the security review | — |
 | SEC-08 | P2 | Remember one identity per login family per server (a server offering both RSA-AES and VeNCrypt), and tell the person once when the trust file couldn't be read | — | not started | review finding (R-2, F-3) | — |
-| REL-01 | P1 | Pin `build.yml` actions by commit | All `uses:` pinned with a version comment | not started | — | — |
+| REL-01 | P1 | Harden `build.yml`: pin actions by commit, a top-level `permissions: contents: read` (write only where the release job needs it), `persist-credentials: false` in jobs that later hold signing secrets | All `uses:` pinned with a version comment; least-privilege token; no persisted credentials (from the WI-002 security review) | not started | — | — |
+| REL-02 | P3 | Build Linux in CI | A Linux job builds the AppImage/deb so the Linux icon and app are checked (owner accepted Linux untested in WI-002) |
 | REL-02 | P2 | Dependency licence and advisory checks in CI | `cargo deny` or equivalent, `npm audit` policy | not started | — | — |
 | REL-03 | P1 | Format the Rust code and gate `cargo fmt --check`; then `clippy -D warnings` | Both in `checks.yml` | not started | — | — |
 | QA-01 | P1 | TypeScript unit tests for UI logic (trust prompt, credential flow, prefs) | A test runner in CI; tests for the flows named | not started | — | Needs a dependency decision |
@@ -39,6 +40,8 @@ checked. Evidence names tests, commands or work items.
 | UX-04 | P1 | Session toolbar: pin, quality, clipboard and transfer controls, discoverable shortcuts | not started |
 | UX-05 | P1 | Tabs and detached windows: preferences and focus preserved; background rendering measured | not started (tabs shipped in 0.4.1) |
 | UX-06 | P1 | Accessibility basics app-wide: `:focus-visible` ring on every control, `prefers-reduced-motion` for dialog/overlay/spinner animations, live region for toasts, Dark primary-button text contrast (white on `#6d8bff` is 3.1:1); fold into WI-002 (from WI-001 UX review) | not started |
+| UX-07 | P3 | macOS menu-bar template glyph (app mark as a one-colour template image) instead of the colour tile (from WI-002 UX review) | not started |
+| UX-08 | P3 | Categorical colours for tags or groups at the status lightness band, if UX-02 needs them (from WI-002 UX review) | not started |
 | SEC-06 | P1 | Clipboard policy (off / manual / both ways); hide vs remove vs forget credentials | not started |
 
 ## Expansion

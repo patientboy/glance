@@ -8,3 +8,9 @@
 - 2026-12-15 21:18:29 WI-001 verify -> release
 - 2026-12-15 21:19:24 WI-001 parked at release
 - 2026-12-15 21:19:24 WI-002 opened: Genome palette, extra colours and new icons (standard)
+- 2026-12-15 21:22:19 WI-002 requirements -> design
+- 2026-12-15 21:26:09 WI-002 design -> security
+- 2026-12-15 21:37:40 WI-002 security -> ux
+- 2026-12-15 21:37:40 WI-002 ux -> implement
+- 2026-12-15 21:45:46 WI-002 implement -> verify
+- 2026-12-15 21:50:04 WI-002 verify -> release

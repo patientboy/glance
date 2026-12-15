@@ -72,7 +72,9 @@ export function initSoftKeyboard(o: Opts) {
 
   function syncBar() {
     for (const b of o.bar.querySelectorAll<HTMLButtonElement>("[data-mod]")) {
-      b.classList.toggle("on", sticky.has(b.dataset.mod!));
+      const on = sticky.has(b.dataset.mod!);
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
     }
   }
 
@@ -115,10 +117,12 @@ export function initSoftKeyboard(o: Opts) {
     reset();
     o.bar.classList.add("show");
     o.toggle.classList.add("on");
+    o.toggle.setAttribute("aria-pressed", "true");
   });
   o.input.addEventListener("blur", () => {
     o.bar.classList.remove("show");
     o.toggle.classList.remove("on");
+    o.toggle.setAttribute("aria-pressed", "false");
   });
 
   // Keep the bar above the keyboard on iOS, where fixed elements don't move with it.
