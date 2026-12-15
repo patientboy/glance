@@ -6,10 +6,15 @@
 // The server isn't wired to the UI until the listener lands.
 #![allow(dead_code)]
 
+#[cfg(desktop)]
+pub mod clipboard;
 pub mod encode;
 pub mod fb;
+pub mod keys;
 pub mod pixel;
 pub mod server;
+#[cfg(windows)]
+pub mod win;
 
 #[cfg(test)]
 mod tests;
