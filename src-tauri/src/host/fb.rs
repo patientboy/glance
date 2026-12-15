@@ -127,6 +127,35 @@ impl Frame {
         }
         out
     }
+    /// Copies a captured 32-bit BGRA image (rows `pitch` bytes apart, same size as the frame)
+    /// in, comparing 64×64 tiles, and returns the tiles that changed.
+    pub fn blit_bgra(&mut self, src: &[u8], pitch: usize) -> Vec<Rect> {
+        const T: usize = 64;
+        let (w, h) = (self.w as usize, self.h as usize);
+        let mut changed = Vec::new();
+        for ty in (0..h).step_by(T) {
+            for tx in (0..w).step_by(T) {
+                let (tw, th) = ((w - tx).min(T), (h - ty).min(T));
+                let mut dirty = false;
+                for y in ty..ty + th {
+                    let row = &src[y * pitch + tx * 4..y * pitch + (tx + tw) * 4];
+                    let dst = &mut self.px[y * w + tx..y * w + tx + tw];
+                    for (d, p) in dst.iter_mut().zip(row.chunks_exact(4)) {
+                        let v = u32::from_le_bytes([p[0], p[1], p[2], 0]);
+                        if *d != v {
+                            *d = v;
+                            dirty = true;
+                        }
+                    }
+                }
+                if dirty {
+                    changed.push(Rect::new(tx as u16, ty as u16, tw as u16, th as u16));
+                }
+            }
+        }
+        changed
+    }
+
     /// Writes a rectangle of pixels (row-major) into the frame.
     pub fn write(&mut self, r: &Rect, px: &[u32]) {
         let w = r.w as usize;
@@ -360,6 +389,21 @@ mod tests {
             r.add(Rect::new(i * 3, i * 3, 1, 1));
         }
         assert_eq!(r.take(&Rect::new(0, 0, 1000, 1000)), vec![Rect::new(0, 0, 145, 145)]);
+    }
+
+    #[test]
+    fn blit_finds_changed_tiles() {
+        let (w, h) = (130usize, 70usize);
+        let pitch = w * 4 + 8; // padded rows, as GPUs return them
+        let mut src = vec![0u8; pitch * h];
+        let mut f = Frame::new(w as u16, h as u16);
+        assert!(f.blit_bgra(&src, pitch).is_empty());
+        // One pixel in the second tile row, third column: B=1 G=2 R=3.
+        let (x, y) = (129, 65);
+        src[y * pitch + x * 4..y * pitch + x * 4 + 4].copy_from_slice(&[1, 2, 3, 255]);
+        assert_eq!(f.blit_bgra(&src, pitch), vec![Rect::new(128, 64, 2, 6)]);
+        assert_eq!(f.px[y * w + x], 0x030201);
+        assert!(f.blit_bgra(&src, pitch).is_empty());
     }
 
     #[test]
