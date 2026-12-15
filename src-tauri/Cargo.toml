@@ -1,6 +1,6 @@
 [package]
 name = "glance"
-version = "0.2.0"
+version = "0.3.0"
 description = "A VNC client built for Tailscale"
 edition = "2021"
 
@@ -26,6 +26,13 @@ rand = "0.8"
 aes = "0.8"
 des = "0.8"
 md-5 = "0.10"
+# Encrypted logins: RSA-AES (TigerVNC / wayvnc "RA2") and VeNCrypt X.509 TLS.
+rsa = "0.9"
+sha1 = "0.10"
+sha2 = "0.10"
+eax = "0.5"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 # Clipboard sync: desktop only (phones need their own clipboard APIs).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

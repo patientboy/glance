@@ -1,25 +1,33 @@
 mod rfb;
 mod tailscale;
+mod wake;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::State;
+use tauri::{Manager, State, Webview};
 
 #[derive(Default)]
 struct AppState {
-    session: Mutex<Option<rfb::Session>>,
-    /// Last clipboard text exchanged, so we don't echo the Mac's clipboard back to it.
+    /// One session per window (keyed by window label), so several machines can be open at once.
+    sessions: Mutex<HashMap<String, rfb::Session>>,
+    /// Last clipboard text exchanged, so we don't echo the remote clipboard back to it.
     clip_last: Arc<Mutex<String>>,
+    /// The Wake-on-LAN relay's tasks, while it's on.
+    relay: Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
 impl AppState {
-    fn send(&self, m: rfb::Out) {
-        if let Some(s) = self.session.lock().unwrap().as_ref() {
+    fn send(&self, label: &str, m: rfb::Out) {
+        if let Some(s) = self.sessions.lock().unwrap().get(label) {
             s.send(m);
         }
+    }
+    fn end(&self, label: &str) {
+        drop(self.sessions.lock().unwrap().remove(label));
     }
 }
 
@@ -118,10 +126,12 @@ fn platform() -> Platform {
 #[tauri::command]
 async fn connect(
     state: State<'_, AppState>,
+    webview: Webview,
     opts: rfb::ConnectOptions,
     on_event: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
-    drop(state.session.lock().unwrap().take());
+    let label = webview.window().label().to_string();
+    state.end(&label);
 
     let sink: rfb::Sink = Arc::new(move |bytes| {
         let _ = on_event.send(InvokeResponseBody::Raw(bytes));
@@ -133,28 +143,28 @@ async fn connect(
     });
 
     let session = rfb::start(opts, sink, clip).await.map_err(|e| format!("{e:#}"))?;
-    *state.session.lock().unwrap() = Some(session);
+    state.sessions.lock().unwrap().insert(label, session);
     Ok(())
 }
 
 #[tauri::command]
-fn disconnect(state: State<'_, AppState>) {
-    drop(state.session.lock().unwrap().take());
+fn disconnect(state: State<'_, AppState>, webview: Webview) {
+    state.end(webview.window().label());
 }
 
 #[tauri::command]
-fn pointer(state: State<'_, AppState>, mask: u8, x: u16, y: u16) {
-    state.send(rfb::Out::Pointer { mask, x, y });
+fn pointer(state: State<'_, AppState>, webview: Webview, mask: u8, x: u16, y: u16) {
+    state.send(webview.window().label(), rfb::Out::Pointer { mask, x, y });
 }
 
 #[tauri::command]
-fn key(state: State<'_, AppState>, down: bool, keysym: u32) {
-    state.send(rfb::Out::Key { down, keysym });
+fn key(state: State<'_, AppState>, webview: Webview, down: bool, keysym: u32) {
+    state.send(webview.window().label(), rfb::Out::Key { down, keysym });
 }
 
 /// Send the local clipboard to the Mac if it changed since we last saw it.
 #[tauri::command]
-fn push_clipboard(state: State<'_, AppState>) {
+fn push_clipboard(state: State<'_, AppState>, webview: Webview) {
     let Some(text) = clipboard::get() else { return };
     let mut last = state.clip_last.lock().unwrap();
     if text.is_empty() || *last == text {
@@ -162,7 +172,37 @@ fn push_clipboard(state: State<'_, AppState>) {
     }
     *last = text.clone();
     drop(last);
-    state.send(rfb::Out::CutText(text.replace("\r\n", "\n")));
+    state.send(webview.window().label(), rfb::Out::CutText(text.replace("\r\n", "\n")));
+}
+
+/// Drag-and-drop file transfer, via Taildrop.
+#[tauri::command]
+async fn send_files(host: String, paths: Vec<String>) -> Result<(), String> {
+    tailscale::send_files(&host, &paths).await
+}
+
+/// Wake a sleeping machine, directly or through a relay on its network.
+#[tauri::command]
+async fn wake(relay: Option<String>, ip: Option<String>, mac: Option<String>) -> wake::WakeReply {
+    let mac = mac.filter(|m| !m.trim().is_empty());
+    match relay.filter(|r| !r.trim().is_empty()) {
+        Some(r) => wake::wake_via(&r, ip.as_deref(), mac.as_deref()).await,
+        None => wake::wake_here(ip.as_deref(), mac.as_deref()).await,
+    }
+}
+
+/// Turns this computer into a wake relay for its network (or stops it). Returns the address.
+#[tauri::command]
+async fn relay_set(state: State<'_, AppState>, enabled: bool) -> Result<Option<String>, String> {
+    for t in state.relay.lock().unwrap().drain(..) {
+        t.abort();
+    }
+    if !enabled {
+        return Ok(None);
+    }
+    let (tasks, ip) = wake::start_relay().await?;
+    *state.relay.lock().unwrap() = tasks;
+    Ok(Some(ip.to_string()))
 }
 
 #[tauri::command]
@@ -204,6 +244,18 @@ pub fn run() {
         .plugin(tauri_plugin_process::init());
     builder
         .manage(AppState::default())
+        .setup(|app| {
+            if let Ok(dir) = app.path().app_data_dir() {
+                wake::set_store(dir.join("wake-macs.json"));
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing a window ends its session.
+            if let tauri::WindowEvent::Destroyed = event {
+                window.state::<AppState>().end(window.label());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             platform,
             connect,
@@ -211,6 +263,9 @@ pub fn run() {
             pointer,
             key,
             push_clipboard,
+            send_files,
+            wake,
+            relay_set,
             list_peers,
             probe,
             get_saved_password,

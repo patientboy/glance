@@ -253,7 +253,10 @@ input:not([type="checkbox"]):focus {
 .card:active {
   transform: translateY(0);
 }
-.card.offline {
+.card.offline > :not(.card-tags):not(.card-more) {
+  opacity: 0.5;
+}
+.card.offline .card-tags > :not(.wake) {
   opacity: 0.5;
 }
 
@@ -311,7 +314,7 @@ input:not([type="checkbox"]):focus {
 .card-remove {
   position: absolute;
   top: 6px;
-  right: 28px;
+  right: 52px;
   width: 22px;
   height: 22px;
   display: grid;
@@ -488,11 +491,17 @@ dialog::backdrop {
 #stage.scroll {
   overflow: auto;
 }
-#screen {
+#viewport {
+  position: relative;
   margin: auto;
   flex: none;
+  overflow: hidden;
+}
+#screen {
+  display: block;
   outline: none;
   touch-action: none;
+  transform-origin: 0 0;
 }
 #stage.bell {
   animation: bell 0.3s ease-out;
@@ -981,4 +990,273 @@ dialog#settings {
 :root[data-theme="light"] dialog::backdrop,
 :root[data-theme="light"] #updating {
   background: rgba(30, 35, 50, 0.35);
+}
+
+/* ───────── Window chrome (no system title bar) ───────── */
+
+.topbar {
+  position: relative;
+}
+.win-ctrls {
+  display: none;
+}
+/* Windows: Glance draws minimize / maximize / close itself, flush with the top-right corner. */
+:root[data-os="windows"]:not(.mobile) .win-ctrls {
+  display: flex;
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 30;
+}
+:root[data-os="windows"]:not(.mobile) .topbar {
+  padding-right: calc(3 * 46px + 16px);
+}
+.win-btn {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 36px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.win-btn svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 1.1;
+}
+.win-btn:hover {
+  background: var(--tint-strong);
+  color: var(--text);
+}
+.win-btn.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+.win-btn .i-restore,
+.maximized .win-btn .i-max {
+  display: none;
+}
+.maximized .win-btn .i-restore {
+  display: block;
+}
+/* In a session the buttons float over the remote screen and appear with the toolbar. */
+#session-ctrls {
+  border-bottom-left-radius: 10px;
+  overflow: hidden;
+  background: var(--float);
+  backdrop-filter: blur(16px);
+  opacity: 0;
+  transform: translateY(-36px);
+  transition: transform 0.22s ease, opacity 0.22s ease;
+}
+#session-ctrls.show,
+#session-ctrls:hover {
+  opacity: 1;
+  transform: none;
+}
+
+/* macOS: the traffic lights float over the header, so leave room for them. */
+:root[data-os="macos"]:not(.mobile) .topbar {
+  padding-left: 88px;
+}
+#mac-strip {
+  display: none;
+}
+:root[data-os="macos"]:not(.mobile) #mac-strip {
+  display: block;
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 28px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+:root[data-os="macos"]:not(.mobile) #session #stage {
+  top: 28px;
+}
+.fullscreen #mac-strip {
+  display: none !important;
+}
+.fullscreen #session #stage {
+  top: 0 !important;
+}
+
+/* ───────── Card actions, menus, toasts ───────── */
+
+.card-more {
+  position: absolute;
+  top: 6px;
+  right: 26px;
+  width: 24px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 15px;
+  letter-spacing: 1px;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s;
+}
+.card:hover .card-more,
+.mobile .card-more {
+  opacity: 1;
+}
+.card-more:hover,
+.card-remove:hover {
+  background: var(--tint-strong);
+  color: var(--text);
+}
+.tag.wake {
+  background: rgba(109, 139, 255, 0.14);
+  color: var(--accent);
+  cursor: pointer;
+}
+.tag.wake:hover {
+  background: rgba(109, 139, 255, 0.26);
+}
+
+.menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 200px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 40px var(--shadow-color);
+  animation: pop 0.12s ease-out;
+}
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.menu-item:hover {
+  background: var(--tint-strong);
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(28px + env(safe-area-inset-bottom));
+  z-index: 70;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 10px 16px;
+  border-radius: 10px;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 40px var(--shadow-color);
+  font-size: 13px;
+  user-select: text;
+  animation: pop 0.14s ease-out;
+}
+.toast.ok {
+  border-color: rgba(62, 207, 142, 0.45);
+}
+.toast.err {
+  border-color: rgba(255, 122, 122, 0.5);
+  color: var(--err);
+}
+
+#drop-zone {
+  position: absolute;
+  inset: 12px;
+  z-index: 15;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: 16px;
+  background: rgba(10, 12, 20, 0.55);
+  backdrop-filter: blur(3px);
+  pointer-events: none;
+}
+#drop-zone.hidden {
+  display: none;
+}
+.drop-card {
+  text-align: center;
+  color: #e8eaf0;
+}
+.drop-card svg {
+  width: 40px;
+  height: 40px;
+  color: var(--accent);
+}
+.drop-card h3 {
+  margin: 10px 0 4px;
+}
+
+#session.view-only #screen {
+  cursor: default !important;
+}
+
+/* Machine settings */
+dialog#machine {
+  width: 480px;
+}
+.m-wake input + input {
+  margin-top: 8px;
+}
+.dlg-actions .spacer {
+  flex: 1;
+}
+.hint.ok {
+  color: var(--ok);
+}
+.hint.err {
+  color: var(--err);
+}
+#machine .check,
+#settings .check {
+  margin-bottom: 12px;
+}
+
+/* Shortcut sheet */
+dialog#shortcuts {
+  width: 560px;
+  max-height: min(720px, calc(100vh - 48px));
+  padding: 0;
+  overflow: hidden;
+}
+dialog#shortcuts[open] {
+  display: flex;
+  flex-direction: column;
+}
+#shortcuts .dlg-head {
+  margin: 0;
+  padding: 20px 20px 16px 24px;
+  border-bottom: 1px solid var(--border);
+}
+table.keys {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+table.keys td {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+table.keys td:first-child {
+  width: 46%;
+  padding-right: 12px;
+}
+kbd {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  background: var(--field);
+  font: 12px "Cascadia Mono", Consolas, monospace;
+  color: var(--text);
 }

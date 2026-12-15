@@ -16,12 +16,17 @@ shows up in Glance with a green **Screen Sharing** badge.
 
 **Which logins work in Glance:**
 - **macOS account login** (Apple's Screen Sharing)
+- **Encrypted logins with a username and password**: RSA-AES (TigerVNC, wayvnc, Raspberry Pi)
+  and VeNCrypt with a TLS certificate (X509Plain / X509Vnc)
 - **VNC password**
 - **No password**: only use this with access rules that limit who can connect
 
-Encrypted VNC login types such as VeNCrypt/TLS, RSA-AES and RealVNC's own logins aren't
-supported yet. If a server insists on one of those, switch it to *VNC password*. On your
-tailnet, Tailscale already encrypts the whole connection.
+Not supported: anonymous TLS without a certificate (TLSNone/TLSVnc/TLSPlain) and RealVNC's own
+logins. If a server insists on one of those, switch it to *VNC password*. On your tailnet,
+Tailscale already encrypts the whole connection, so plain VNC is still private.
+
+For account logins, type the account name in Glance's **Username** field. Leave it empty for a
+plain VNC password.
 
 **Keep it private:** Glance connects over Tailscale, so never open or forward port 5900 on
 your router. Where a server lets you, limit it to the Tailscale network (`100.64.0.0/10`), as
@@ -139,8 +144,9 @@ automatically, add that last command to your desktop's *Startup Applications*.
 - **A separate virtual desktop** (works even on headless servers): run `vncserver`. It
   starts a new desktop on display `:1`, which is **port 5901**. In Glance, connect to
   `machine:5901` under *Connect to an address*.
-- Either way, keep `-SecurityTypes VncAuth` (or `SecurityTypes=VncAuth` in
-  `~/.vnc/config`). TigerVNC prefers encrypted login types that Glance doesn't speak yet.
+- Glance handles TigerVNC's default encrypted logins (RSA-AES and VeNCrypt with a
+  certificate). If your setup uses anonymous TLS (`TLSVnc`), add `-SecurityTypes VncAuth`
+  (or `SecurityTypes=VncAuth` in `~/.vnc/config`) instead.
 
 ### Wayland compositors (Sway, Hyprland, …): wayvnc
 
@@ -149,9 +155,10 @@ sudo apt install wayvnc          # or your distro's package
 wayvnc $(tailscale ip -4) 5900
 ```
 
-To require a password, set `enable_auth=true` with a username and password in
-`~/.config/wayvnc/config`. Glance currently connects to wayvnc only **without** a password,
-so keep it bound to the Tailscale address and protect it with Tailscale access rules.
+To require a login, set `enable_auth=true` in `~/.config/wayvnc/config`, with a
+`username` and `password` (or `enable_pam=true` for system accounts), plus either an
+`rsa_private_key_file` (RSA-AES) or a `private_key_file` and `certificate_file` (TLS).
+Glance supports both. Put the account name in Glance's **Username** field.
 
 ## Raspberry Pi
 
@@ -159,9 +166,10 @@ Raspberry Pi OS (Bookworm and later) includes **wayvnc**:
 
 1. Run `sudo raspi-config` → **Interface Options** → **VNC** → **Yes**. Or use the
    desktop menu → Preferences → **Raspberry Pi Configuration → Interfaces → VNC**.
-2. The Pi's wayvnc asks for a system username and password using an encrypted login type
-   that Glance doesn't support yet. Until it does, use x11vnc on an X11 session (choose X11
-   under raspi-config → Advanced Options → Wayland) or TigerVNC as described above.
+2. In Glance, connect and log in with the Pi's **username and password** (the account you
+   log in to the Pi with). The Pi's wayvnc uses an encrypted login, which Glance supports.
+3. If the login is refused, tell us by opening an issue. Meanwhile you can use x11vnc on an
+   X11 session (raspi-config → Advanced Options → Wayland → X11) with a VNC password.
 
 ## Android
 

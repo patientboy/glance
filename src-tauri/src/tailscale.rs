@@ -81,3 +81,71 @@ fn to_peer(p: &Value) -> Option<Peer> {
         online: p["Online"].as_bool().unwrap_or(false),
     })
 }
+
+/// Runs a command without a console window and returns stdout, or stderr as the error.
+pub async fn run(exe: &str, args: &[&str]) -> Result<String, String> {
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.args(args);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let out = cmd.output().await.map_err(|e| format!("Couldn't run {exe}: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if err.is_empty() { format!("{exe} failed") } else { err })
+    }
+}
+
+pub async fn tailscale(args: &[&str]) -> Result<String, String> {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return Err("This needs the Tailscale command-line tool, which phones don't have.".into());
+    }
+    run(&tailscale_exe(), args).await
+}
+
+/// Sends files to a machine with Taildrop (`tailscale file cp`). On the receiving end they
+/// land in Downloads (macOS, Windows) or wait for `tailscale file get` (Linux).
+pub async fn send_files(host: &str, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let target = format!("{host}:");
+    let mut args: Vec<&str> = vec!["file", "cp"];
+    args.extend(paths.iter().map(|p| p.as_str()));
+    args.push(&target);
+    tailscale(&args).await.map(|_| ())
+}
+
+/// This machine's Tailscale IPv4 address.
+pub async fn self_ip() -> Result<std::net::Ipv4Addr, String> {
+    let out = tailscale(&["ip", "-4"]).await?;
+    out.lines()
+        .find_map(|l| l.trim().parse().ok())
+        .ok_or_else(|| "Tailscale has no IPv4 address. Is it connected?".to_string())
+}
+
+/// Private LAN addresses Tailscale sees for each online peer, keyed by its Tailscale IP.
+/// Used by the wake relay to find a machine's MAC address in the ARP table.
+pub async fn lan_addresses() -> Vec<(String, Vec<std::net::Ipv4Addr>)> {
+    let Ok(out) = tailscale(&["status", "--json"]).await else { return vec![] };
+    let Ok(v) = serde_json::from_str::<Value>(&out) else { return vec![] };
+    let Some(peers) = v["Peer"].as_object() else { return vec![] };
+    peers
+        .values()
+        .filter_map(|p| {
+            let ts = p["TailscaleIPs"].as_array()?.iter().filter_map(|x| x.as_str()).find(|x| !x.contains(':'))?;
+            let mut lan: Vec<std::net::Ipv4Addr> = p["Addrs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(std::iter::once(&p["CurAddr"]))
+                .filter_map(|a| a.as_str()?.rsplit_once(':')?.0.parse().ok())
+                .filter(|ip: &std::net::Ipv4Addr| ip.is_private())
+                .collect();
+            lan.sort();
+            lan.dedup();
+            Some((ts.to_string(), lan))
+        })
+        .collect()
+}

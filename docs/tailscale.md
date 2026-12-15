@@ -125,6 +125,31 @@ A machine you want to control from far away needs to stay awake and stay in the 
 - **Let it recover from power cuts.** On a Mac mini or similar, turn on *Start up
   automatically after a power failure* in the Energy settings.
 
+## Wake sleeping machines
+
+A sleeping machine drops off the tailnet, and Wake-on-LAN signals only travel within one
+local network. Glance works around this with a **wake relay**: another computer on the
+sleeping machine's network that stays on and runs Glance (an always-on desktop, a mini PC,
+a home server).
+
+1. **Allow Wake-on-LAN on the machine that sleeps.**
+   - macOS: System Settings → Energy (or Battery → Options): turn on *Wake for network
+     access*. Macs on Wi-Fi may only wake for Apple's own services; wired Ethernet works best.
+   - Windows: Device Manager → your network adapter → **Power Management**: tick *Allow this
+     device to wake the computer* and *Only allow a magic packet*. Some PCs also need
+     Wake-on-LAN turned on in the BIOS/UEFI.
+   - Linux: `sudo ethtool -s <interface> wol g` (make it permanent with your network manager).
+2. **Turn on the relay.** On the always-on computer, open Glance → **Settings** → tick
+   **Wake relay**. Glance must stay open there. It listens only on its Tailscale address
+   (port 5959) and only answers devices on your tailnet.
+3. **Point the machine at the relay.** On any device, open the sleeping machine's card menu
+   **⋯** → **Machine settings**, and pick the relay under *Wake-on-LAN*. The MAC address is
+   optional: the relay learns it by itself while the machine is online.
+4. **Wake it.** Sleeping machines show a **Wake** button on their card. Give them up to a
+   minute to come back online.
+
+If your access rules restrict traffic, allow your devices to reach the relay on port 5959.
+
 ## Lock it down (optional)
 
 By default, every device you own in a tailnet can reach every other one. That's fine for a

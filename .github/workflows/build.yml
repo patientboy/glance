@@ -171,18 +171,28 @@ jobs:
             npx tauri android build --apk --target aarch64 --target armv7
           }
 
-      # A throwaway signing key so the APK installs. Each build gets a new key, so installing
-      # a newer build over an older one needs an uninstall first. (Use a stored keystore secret
-      # to fix that later.)
+      # Signed with the permanent key from the repository secrets, so new versions install over
+      # old ones. (Without the secret, e.g. on a fork, a throwaway key is used instead.)
       - name: Sign APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release-unsigned.apk' | head -1)
           BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          keytool -genkeypair -keystore ci.jks -alias glance -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass android -keypass android -dname "CN=Glance"
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > release.p12
+            KS=(--ks release.p12 --ks-type PKCS12 --ks-key-alias glance --ks-pass env:ANDROID_KEYSTORE_PASSWORD)
+          else
+            echo "::warning::No ANDROID_KEYSTORE_B64 secret: signing with a throwaway key"
+            keytool -genkeypair -keystore ci.jks -alias glance -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android -dname "CN=Glance"
+            KS=(--ks ci.jks --ks-pass pass:android --key-pass pass:android)
+          fi
           "$BT/zipalign" -p -f 4 "$APK" aligned.apk
-          "$BT/apksigner" sign --ks ci.jks --ks-pass pass:android --key-pass pass:android --out Glance-android.apk aligned.apk
-          "$BT/apksigner" verify Glance-android.apk
+          "$BT/apksigner" sign "${KS[@]}" --out Glance-android.apk aligned.apk
+          "$BT/apksigner" verify --print-certs Glance-android.apk | head -3
+          rm -f release.p12
 
       - uses: actions/upload-artifact@v4
         with:

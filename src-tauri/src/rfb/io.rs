@@ -13,6 +13,12 @@ impl<R: AsyncRead + Unpin> Rd<R> {
         Self { inner: BufReader::with_capacity(1 << 18, r), total: 0 }
     }
 
+    /// Unwraps the reader, returning bytes already buffered but not yet consumed.
+    pub fn into_parts(self) -> (Vec<u8>, R, u64) {
+        let buffered = self.inner.buffer().to_vec();
+        (buffered, self.inner.into_inner(), self.total)
+    }
+
     pub async fn u8(&mut self) -> io::Result<u8> {
         self.total += 1;
         self.inner.read_u8().await

@@ -8,10 +8,10 @@
   <body>
     <!-- Home: tailnet machines -->
     <section id="home" class="view">
-      <header class="topbar">
-        <div class="brand">
+      <header class="topbar" data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region>
           <img src="/app-icon.svg" alt="" width="26" height="26" />
-          <span>Glance</span>
+          <span data-tauri-drag-region>Glance</span>
         </div>
         <label class="search">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
@@ -23,6 +23,18 @@
         <button class="icon-btn" title="Settings" data-settings>
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
         </button>
+        <div class="win-ctrls" id="home-ctrls">
+          <button type="button" class="win-btn" data-win="min" title="Minimize" tabindex="-1">
+            <svg viewBox="0 0 12 12"><path d="M1.5 6h9" /></svg>
+          </button>
+          <button type="button" class="win-btn" data-win="max" title="Maximize" tabindex="-1">
+            <svg viewBox="0 0 12 12" class="i-max"><rect x="1.75" y="1.75" width="8.5" height="8.5" rx="1" /></svg>
+            <svg viewBox="0 0 12 12" class="i-restore"><rect x="1.5" y="3.5" width="7" height="7" rx="1" /><path d="M3.5 3.5V2.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1" /></svg>
+          </button>
+          <button type="button" class="win-btn close" data-win="close" title="Close" tabindex="-1">
+            <svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+          </button>
+        </div>
       </header>
 
       <div id="update-banner" class="update-banner hidden">
@@ -68,6 +80,70 @@
       </footer>
     </section>
 
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Per-machine settings -->
+    <dialog id="machine">
+      <form id="machine-form" method="dialog">
+        <div class="dlg-head">
+          <div class="dlg-icon" id="machine-icon"></div>
+          <div>
+            <h3 id="machine-title">Machine settings</h3>
+            <div id="machine-sub" class="muted mono"></div>
+          </div>
+        </div>
+        <label class="field">
+          <span>Name</span>
+          <input id="m-label" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="field">
+          <span>Scaling</span>
+          <div class="segmented two" id="m-scale">
+            <button type="button" data-v="fit">Fit to window</button>
+            <button type="button" data-v="native">Actual pixels</button>
+          </div>
+        </div>
+        <label class="check" id="m-cmd-row"><input id="m-cmd" type="checkbox" /><span>Left Ctrl acts as ⌘ Command (for Macs)</span></label>
+        <label class="check"><input id="m-view" type="checkbox" /><span>View only: watch without controlling</span></label>
+
+        <div class="field m-wake">
+          <span>Wake-on-LAN</span>
+          <input id="m-mac" autocomplete="off" spellcheck="false" placeholder="MAC address, e.g. 3C:22:FB:12:34:56 (optional)" />
+          <input id="m-relay" list="relay-list" autocomplete="off" spellcheck="false" placeholder="Wake relay: a computer on the same network running Glance" />
+          <datalist id="relay-list"></datalist>
+          <div class="hint">
+            The relay is an always-on computer on the sleeping machine's network, with Glance open and
+            <b>Settings → Wake relay</b> turned on. It learns MAC addresses by itself. Leave the relay empty to wake
+            from this device, which only works on the same network.
+          </div>
+        </div>
+        <div id="machine-msg" class="hint hidden"></div>
+        <div class="dlg-actions">
+          <button type="button" class="btn" id="m-wake">Wake now</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn" id="m-cancel">Cancel</button>
+          <button type="submit" class="btn primary">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Keyboard shortcuts -->
+    <dialog id="shortcuts">
+      <div class="dlg-head">
+        <div class="dlg-icon">
+          <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" /></svg>
+        </div>
+        <div>
+          <h3>Keyboard shortcuts</h3>
+          <div class="muted">Everything else goes to the remote machine</div>
+        </div>
+        <button type="button" class="icon-btn dlg-close" id="shortcuts-close" title="Close">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div class="guide-body" id="shortcuts-body"></div>
+    </dialog>
+
     <!-- Settings -->
     <dialog id="settings">
       <div class="dlg-head">
@@ -90,6 +166,12 @@
           <button type="button" data-theme="light">Light</button>
           <button type="button" data-theme="dark">Dark</button>
         </div>
+      </div>
+
+      <div class="field desktop-only" id="relay-field">
+        <span>Wake relay</span>
+        <label class="check"><input id="relay-on" type="checkbox" /><span>Let devices on my tailnet use this computer to wake machines on its network</span></label>
+        <div class="hint" id="relay-status"></div>
       </div>
 
       <div class="field">
@@ -222,7 +304,7 @@
         </div>
         <label class="field">
           <span>Username</span>
-          <input id="login-user" autocomplete="off" spellcheck="false" placeholder="Mac short name. Leave empty for a VNC password" />
+          <input id="login-user" autocomplete="off" spellcheck="false" placeholder="Account name (Mac, Raspberry Pi, Linux). Empty for a VNC password" />
         </label>
         <label class="field">
           <span>Password</span>
@@ -250,15 +332,28 @@
 
     <!-- Remote session -->
     <section id="session" class="view hidden">
-      <div id="stage"><canvas id="screen" tabindex="0"></canvas></div>
+      <div id="mac-strip" data-tauri-drag-region></div>
+      <div class="win-ctrls" id="session-ctrls">
+          <button type="button" class="win-btn" data-win="min" title="Minimize" tabindex="-1">
+            <svg viewBox="0 0 12 12"><path d="M1.5 6h9" /></svg>
+          </button>
+          <button type="button" class="win-btn" data-win="max" title="Maximize" tabindex="-1">
+            <svg viewBox="0 0 12 12" class="i-max"><rect x="1.75" y="1.75" width="8.5" height="8.5" rx="1" /></svg>
+            <svg viewBox="0 0 12 12" class="i-restore"><rect x="1.5" y="3.5" width="7" height="7" rx="1" /><path d="M3.5 3.5V2.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1" /></svg>
+          </button>
+          <button type="button" class="win-btn close" data-win="close" title="Close" tabindex="-1">
+            <svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+          </button>
+        </div>
+      <div id="stage"><div id="viewport"><canvas id="screen" tabindex="0"></canvas></div></div>
 
       <div id="toolbar">
         <button class="tb-btn" id="tb-close" title="Disconnect">
           <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
         </button>
-        <div class="tb-title">
-          <span id="tb-name"></span>
-          <span id="tb-stats" class="muted"></span>
+        <div class="tb-title" data-tauri-drag-region>
+          <span id="tb-name" data-tauri-drag-region></span>
+          <span id="tb-stats" class="muted" data-tauri-drag-region></span>
         </div>
         <div class="tb-sep"></div>
         <button class="tb-btn toggle" id="tb-cmd" title="Left Ctrl acts as ⌘ Command (right Ctrl stays Control)">Ctrl → ⌘</button>
@@ -266,12 +361,33 @@
           <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
           <span id="tb-scale-label">Fit</span>
         </button>
+        <button class="tb-btn" id="tb-screen" title="Choose which monitor to show (Ctrl+Alt+Shift+M)">
+          <svg viewBox="0 0 24 24"><rect x="2" y="5" width="9" height="7" rx="1" /><rect x="13" y="5" width="9" height="7" rx="1" /><path d="M6.5 12v3M17.5 12v3M4 18h16" /></svg>
+          <span id="tb-screen-label">All screens</span>
+        </button>
+        <button class="tb-btn toggle" id="tb-view" title="View only: look without controlling (Ctrl+Alt+Shift+V)">
+          <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+        </button>
         <button class="tb-btn" id="tb-kbd" title="Keyboard">
           <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" /></svg>
         </button>
-        <button class="tb-btn" id="tb-full" title="Full screen">
+        <button class="tb-btn" id="tb-full" title="Full screen (Ctrl+Alt+Shift+F)">
           <svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" /></svg>
         </button>
+        <button class="tb-btn" id="tb-newwin" title="New window, to connect to another machine">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2" /><path d="M8 2h11a2 2 0 0 1 2 2v11M10 12h0" /><path d="M10 9v6M7 12h6" /></svg>
+        </button>
+        <button class="tb-btn" id="tb-help" title="Keyboard shortcuts (Ctrl+Alt+Shift+/)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5h0" /></svg>
+        </button>
+      </div>
+
+      <div id="drop-zone" class="hidden">
+        <div class="drop-card">
+          <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
+          <h3>Drop to send with Taildrop</h3>
+          <p class="muted" id="drop-sub">Files arrive in the Downloads folder on the other machine.</p>
+        </div>
       </div>
 
       <div id="touch-cursor" class="default"></div>

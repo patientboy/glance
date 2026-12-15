@@ -1,5 +1,7 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { keysymFor } from "./keys";
 import { initTouch } from "./touch";
@@ -19,6 +21,15 @@ type HostPrefs = {
   /** Shown in "Saved machines". */
   saved?: boolean;
   used?: number;
+  // Remembered per machine:
+  scale?: "fit" | "native";
+  ctrlIsCmd?: boolean;
+  viewOnly?: boolean;
+  /** Which monitor to show (-1 = all). */
+  screen?: number;
+  /** Wake-on-LAN */
+  mac?: string;
+  relay?: string;
 };
 type Platform = {
   os: string;
@@ -40,6 +51,16 @@ let plat: Platform = {
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const appWindow = getCurrentWindow();
+const isMainWindow = appWindow.label === "main";
+/** Windows opened for one machine carry it in the URL; they close when the session ends. */
+const windowTarget: Target | null = (() => {
+  try {
+    const t = new URLSearchParams(location.search).get("session");
+    return t ? (JSON.parse(t) as Target) : null;
+  } catch {
+    return null;
+  }
+})();
 
 // ───────────────────────── Preferences ─────────────────────────
 
@@ -67,14 +88,32 @@ const prefs = {
   },
 };
 
+/** Defaults for machines that don't have their own settings yet. */
 const settings = {
   ctrlIsCmd: localStorage.getItem("glance.ctrlIsCmd") !== "0",
   scale: (localStorage.getItem("glance.scale") ?? "fit") as "fit" | "native",
-  save() {
-    localStorage.setItem("glance.ctrlIsCmd", this.ctrlIsCmd ? "1" : "0");
-    localStorage.setItem("glance.scale", this.scale);
-  },
 };
+
+/** The current session's settings, remembered per machine. */
+const view = {
+  host: "",
+  ctrlIsCmd: settings.ctrlIsCmd,
+  scale: settings.scale,
+  viewOnly: false,
+  screen: -1,
+};
+function loadView(host: string) {
+  const p = prefs.get(host);
+  view.host = host;
+  view.ctrlIsCmd = p.ctrlIsCmd ?? settings.ctrlIsCmd;
+  view.scale = p.scale ?? settings.scale;
+  view.viewOnly = p.viewOnly ?? false;
+  view.screen = p.screen ?? -1;
+}
+function saveView() {
+  if (!view.host) return;
+  prefs.set(view.host, { ctrlIsCmd: view.ctrlIsCmd, scale: view.scale, viewOnly: view.viewOnly, screen: view.screen });
+}
 
 // ───────────────────────── Icons ─────────────────────────
 
@@ -166,10 +205,66 @@ function renderPeers() {
       ok: p.online && s === true,
     });
     card.title = p.dnsName || p.ip;
-    card.addEventListener("click", () => openLogin({ host: p.ip, port: 5900, label: p.name, os: p.os }));
+    const t: Target = { host: p.ip, port: 5900, label: prefs.get(p.ip).label || p.name, os: p.os };
+    wireCard(card, t, !p.online);
     grid.append(card);
   }
   renderSaved();
+}
+
+/** Click: connect. Ctrl/⌘-click or middle-click: connect in a new window. ⋯: menu. */
+function wireCard(card: HTMLButtonElement, t: Target, asleep: boolean) {
+  card.addEventListener("click", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !plat.mobile) openInNewWindow(t);
+    else openLogin(t);
+  });
+  card.addEventListener("auxclick", (e) => {
+    if (e.button === 1 && !plat.mobile) {
+      e.preventDefault();
+      openInNewWindow(t);
+    }
+  });
+  const tags = card.querySelector(".card-tags")!;
+  if (asleep) {
+    const w = el("span", "tag wake", "Wake");
+    w.title = "Send a Wake-on-LAN signal";
+    w.addEventListener("click", (e) => {
+      e.stopPropagation();
+      wakeMachine(t);
+    });
+    tags.append(w);
+  }
+  const more = el("span", "card-more", "⋯");
+  more.title = "More";
+  more.addEventListener("click", (e) => {
+    e.stopPropagation();
+    cardMenu(more, t, asleep);
+  });
+  card.append(more);
+}
+
+function cardMenu(anchor: HTMLElement, t: Target, asleep: boolean) {
+  document.querySelector(".menu")?.remove();
+  const menu = el("div", "menu");
+  const item = (label: string, fn: () => void) => {
+    const b = el("button", "menu-item", label) as HTMLButtonElement;
+    b.type = "button";
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      menu.remove();
+      fn();
+    });
+    menu.append(b);
+  };
+  item("Connect", () => openLogin(t));
+  if (!plat.mobile) item("Connect in a new window", () => openInNewWindow(t));
+  item(asleep ? "Wake" : "Wake (if it goes to sleep)", () => wakeMachine(t));
+  item("Machine settings…", () => openMachine(t));
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect();
+  menu.style.top = `${Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
+  menu.style.left = `${Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8))}px`;
+  setTimeout(() => document.addEventListener("click", () => menu.remove(), { once: true }));
 }
 
 function makeCard(o: { name: string; sub: string; os?: string; online?: boolean; status?: string; ok?: boolean }) {
@@ -218,7 +313,7 @@ function renderSaved() {
       renderSaved();
     });
     card.append(remove);
-    card.addEventListener("click", () => openLogin({ host, port, label: p.label || host, os: p.os }));
+    wireCard(card, { host, port, label: p.label || host, os: p.os }, s === false);
     grid.append(card);
     if (s === undefined) {
       sharing.set(host, "checking");
@@ -323,7 +418,13 @@ $("login-form").addEventListener("submit", async (e) => {
   }
 });
 
-$("login-cancel").addEventListener("click", () => login.close());
+$("login-cancel").addEventListener("click", () => {
+  login.close();
+  if (windowTarget) appWindow.close();
+});
+login.addEventListener("cancel", () => {
+  if (windowTarget) setTimeout(() => !inSession && appWindow.close());
+});
 $("quality").addEventListener("click", (e) => {
   const q = (e.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.q as Quality | undefined;
   if (q) setQuality(q);
@@ -332,12 +433,16 @@ $("quality").addEventListener("click", (e) => {
 // ───────────────────────── Session ─────────────────────────
 
 const canvas = $<HTMLCanvasElement>("screen");
+const viewport = $("viewport");
 const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true })!;
 const stage = $("stage");
 let fbW = 0;
 let fbH = 0;
+/** The remote machine's monitors (from ExtendedDesktopSize), as framebuffer rectangles. */
+let screens: { x: number; y: number; w: number; h: number }[] = [];
 let sessionId = 0;
 let inSession = false;
+let currentTarget: Target | null = null;
 let lastConnect: { t: Target; username: string; password: string; quality: Quality } | null = null;
 
 async function startSession(t: Target, username: string, password: string, q: Quality) {
@@ -354,6 +459,10 @@ async function startSession(t: Target, username: string, password: string, q: Qu
 
 function showSession(t: Target) {
   inSession = true;
+  loadView(t.host);
+  currentTarget = t;
+  screens = [];
+  syncToggles();
   $("home").classList.add("hidden");
   $("session").classList.remove("hidden");
   $("tb-name").textContent = t.label;
@@ -368,12 +477,18 @@ function showSession(t: Target) {
 async function endSession() {
   sessionId++;
   inSession = false;
+  currentTarget = null;
+  view.host = "";
   releaseAllKeys();
   soft.hide();
   touch.reset();
   lastCursor = null;
   await invoke("disconnect");
   canvas.style.cursor = "default";
+  if (windowTarget) {
+    appWindow.close();
+    return;
+  }
   $("session").classList.add("hidden");
   $("home").classList.remove("hidden");
   appWindow.setTitle("Glance").catch(() => {});
@@ -450,11 +565,21 @@ function applyBatch(buf: ArrayBuffer, dv: DataView) {
         o += len;
         break;
       }
+      case 5: {
+        // SCREENS: x = count
+        const list = [];
+        for (let k = 0; k < x; k++, o += 8) {
+          list.push({ x: dv.getUint16(o, true), y: dv.getUint16(o + 2, true), w: dv.getUint16(o + 4, true), h: dv.getUint16(o + 6, true) });
+        }
+        setScreens(list);
+        break;
+      }
     }
   }
 }
 
 function resizeFb(w: number, h: number) {
+  if (w === fbW && h === fbH) return;
   fbW = w;
   fbH = h;
   canvas.width = w;
@@ -497,21 +622,49 @@ function setCursor(px: Uint8ClampedArray, hx: number, hy: number, w: number, h: 
   canvas.style.cursor = `url(${url}) ${Math.min(shx, sw - 1)} ${Math.min(shy, sh - 1)}, default`;
 }
 
+/** The part of the framebuffer on show: one monitor, or all of them. */
+function viewRect() {
+  const sc = screens[view.screen];
+  return sc && screens.length > 1 ? sc : { x: 0, y: 0, w: fbW, h: fbH };
+}
+
 function layout() {
   if (!fbW) return;
-  const native = settings.scale === "native";
+  const native = view.scale === "native";
   stage.classList.toggle("scroll", native);
-  if (native) {
-    // One remote pixel per physical screen pixel: razor sharp on high-DPI Windows displays.
-    canvas.style.width = `${fbW / devicePixelRatio}px`;
-    canvas.style.height = `${fbH / devicePixelRatio}px`;
-  } else {
-    const s = Math.min(stage.clientWidth / fbW, stage.clientHeight / fbH);
-    canvas.style.width = `${Math.floor(fbW * s)}px`;
-    canvas.style.height = `${Math.floor(fbH * s)}px`;
-  }
+  const v = viewRect();
+  // Native: one remote pixel per physical screen pixel, razor sharp on high-DPI displays.
+  const s = native ? 1 / devicePixelRatio : Math.min(stage.clientWidth / v.w, stage.clientHeight / v.h);
+  canvas.style.width = `${fbW * s}px`;
+  canvas.style.height = `${fbH * s}px`;
+  canvas.style.transform = v.x || v.y ? `translate(${-v.x * s}px, ${-v.y * s}px)` : "";
+  viewport.style.width = `${Math.floor(v.w * s)}px`;
+  viewport.style.height = `${Math.floor(v.h * s)}px`;
   $("tb-scale-label").textContent = native ? "1:1" : "Fit";
   touch.placeCursor();
+}
+
+function setScreens(list: typeof screens) {
+  screens = list;
+  if (view.screen >= list.length) view.screen = -1;
+  syncScreenButton();
+  layout();
+}
+
+function syncScreenButton() {
+  $("tb-screen").classList.toggle("hidden", screens.length < 2);
+  const sc = screens[view.screen];
+  $("tb-screen-label").textContent = sc ? `Screen ${view.screen + 1}` : "All screens";
+}
+
+function nextScreen() {
+  if (screens.length < 2) return;
+  view.screen = view.screen + 1 >= screens.length ? -1 : view.screen + 1;
+  saveView();
+  syncScreenButton();
+  layout();
+  const sc = screens[view.screen];
+  toast(sc ? `Screen ${view.screen + 1} · ${sc.w}×${sc.h}` : "All screens");
 }
 new ResizeObserver(layout).observe(stage);
 
@@ -537,7 +690,7 @@ function fbPos(e: MouseEvent) {
 const rfbMask = (b: number) => (b & 1) | (b & 4 ? 2 : 0) | (b & 2 ? 4 : 0);
 
 function onPointer(e: PointerEvent) {
-  if (!inSession || e.pointerType === "touch") return; // touch.ts handles fingers
+  if (!inSession || view.viewOnly || e.pointerType === "touch") return; // touch.ts handles fingers
   pos = fbPos(e);
   const m = rfbMask(e.buttons);
   if (m !== mask || e.type !== "pointermove") {
@@ -572,7 +725,7 @@ canvas.addEventListener(
   "wheel",
   (e) => {
     e.preventDefault();
-    if (!inSession) return;
+    if (!inSession || view.viewOnly) return;
     const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
     wheelY += e.deltaY * unit;
     wheelX += e.deltaX * unit;
@@ -605,16 +758,17 @@ function releaseAllKeys() {
 window.addEventListener(
   "keydown",
   (e) => {
-    if (!inSession || login.open || soft.owns(e)) return;
+    if (!inSession || document.querySelector("dialog[open]") || soft.owns(e)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.isComposing || e.key === "Dead") return;
+    if (shortcut(e)) return;
+    if (view.viewOnly || e.isComposing || e.key === "Dead") return;
     const prev = held.get(e.code);
     if (e.repeat && prev !== undefined) {
       send.key(true, prev);
       return;
     }
-    const ks = keysymFor(e, settings.ctrlIsCmd);
+    const ks = keysymFor(e, view.ctrlIsCmd);
     if (ks === null) return;
     held.set(e.code, ks);
     send.key(true, ks);
@@ -625,7 +779,7 @@ window.addEventListener(
 window.addEventListener(
   "keyup",
   (e) => {
-    if (!inSession || login.open || soft.owns(e)) return;
+    if (!inSession || document.querySelector("dialog[open]") || soft.owns(e)) return;
     e.preventDefault();
     e.stopPropagation();
     const ks = held.get(e.code);
@@ -648,7 +802,9 @@ const touch = initTouch({
   active: () => inSession,
   getPos: () => pos,
   setPos: (x, y) => (pos = { x, y }),
-  sendPointer: (m, x, y) => send.pointer(m, x, y),
+  sendPointer: (m, x, y) => {
+    if (!view.viewOnly) send.pointer(m, x, y);
+  },
   cursorImage: () => lastCursor,
 });
 
@@ -656,7 +812,9 @@ const soft = initSoftKeyboard({
   input: $<HTMLTextAreaElement>("kbd-input"),
   bar: $("kbd-bar"),
   toggle: $("tb-kbd"),
-  sendKey: (down, ks) => send.key(down, ks),
+  sendKey: (down, ks) => {
+    if (!view.viewOnly) send.key(down, ks);
+  },
   active: () => inSession,
 });
 window.addEventListener("focus", () => {
@@ -668,11 +826,14 @@ window.addEventListener("focus", () => {
 const toolbar = $("toolbar");
 let toolbarTimer = 0;
 
+const sessionCtrls = $("session-ctrls");
 function showToolbar() {
   toolbar.classList.add("show");
+  sessionCtrls.classList.add("show");
   clearTimeout(toolbarTimer);
   toolbarTimer = window.setTimeout(() => {
     if (!toolbar.matches(":hover")) toolbar.classList.remove("show");
+    if (!sessionCtrls.matches(":hover")) sessionCtrls.classList.remove("show");
   }, 2500);
 }
 
@@ -682,28 +843,76 @@ $("session").addEventListener("mousemove", (e) => {
 toolbar.addEventListener("mouseleave", showToolbar);
 
 function syncToggles() {
-  $("tb-cmd").classList.toggle("on", settings.ctrlIsCmd);
+  $("tb-cmd").classList.toggle("on", view.ctrlIsCmd);
+  $("tb-view").classList.toggle("on", view.viewOnly);
+  $("session").classList.toggle("view-only", view.viewOnly);
+  syncScreenButton();
   layout();
+}
+
+function toggleViewOnly() {
+  releaseAllKeys();
+  view.viewOnly = !view.viewOnly;
+  saveView();
+  syncToggles();
+  toast(view.viewOnly ? "View only: your mouse and keyboard aren't sent" : "Control restored");
+}
+
+function toggleScale() {
+  view.scale = view.scale === "fit" ? "native" : "fit";
+  saveView();
+  syncToggles();
+}
+
+async function toggleFullscreen() {
+  await appWindow.setFullscreen(!(await appWindow.isFullscreen()));
+  canvas.focus();
+}
+
+/** Glance's own shortcuts: Ctrl+Alt+Shift (⌃⌥⇧ on a Mac) plus a key. */
+function shortcut(e: KeyboardEvent) {
+  if (!(e.ctrlKey && e.altKey && e.shiftKey) || e.metaKey) return false;
+  const actions: Record<string, () => void> = {
+    KeyF: () => !plat.mobile && toggleFullscreen(),
+    KeyS: toggleScale,
+    KeyV: toggleViewOnly,
+    KeyM: nextScreen,
+    KeyQ: endSession,
+    KeyN: () => !plat.mobile && openInNewWindow(null),
+    Slash: openShortcuts,
+  };
+  const fn = actions[e.code];
+  if (!fn) return false;
+  if (!e.repeat) {
+    releaseAllKeys();
+    fn();
+  }
+  return true;
 }
 
 $("tb-close").addEventListener("click", endSession);
 $("tb-cmd").addEventListener("click", () => {
   releaseAllKeys();
-  settings.ctrlIsCmd = !settings.ctrlIsCmd;
-  settings.save();
+  view.ctrlIsCmd = !view.ctrlIsCmd;
+  saveView();
   syncToggles();
   canvas.focus();
 });
 $("tb-scale").addEventListener("click", () => {
-  settings.scale = settings.scale === "fit" ? "native" : "fit";
-  settings.save();
-  syncToggles();
+  toggleScale();
   canvas.focus();
 });
-$("tb-full").addEventListener("click", async () => {
-  await appWindow.setFullscreen(!(await appWindow.isFullscreen()));
+$("tb-full").addEventListener("click", toggleFullscreen);
+$("tb-view").addEventListener("click", () => {
+  toggleViewOnly();
   canvas.focus();
 });
+$("tb-screen").addEventListener("click", () => {
+  nextScreen();
+  canvas.focus();
+});
+$("tb-newwin").addEventListener("click", () => openInNewWindow(null));
+$("tb-help").addEventListener("click", openShortcuts);
 
 function showOverlay(title: string, msg: string, busy: boolean) {
   $("overlay").classList.remove("hidden");
@@ -760,6 +969,278 @@ guide.addEventListener("click", (e) => {
   if (e.target === guide) guide.close();
 });
 
+// ───────────────────────── Windows ─────────────────────────
+
+/** Opens another Glance window: for one machine, or (null) a fresh machine list. */
+async function openInNewWindow(t: Target | null) {
+  const label = `w${Date.now().toString(36)}`;
+  const url = t ? `index.html?session=${encodeURIComponent(JSON.stringify(t))}` : "index.html?home=1";
+  const opts: Record<string, unknown> = {
+    url,
+    title: t ? `${t.label} · Glance` : "Glance",
+    width: 1280,
+    height: 820,
+    minWidth: 720,
+    minHeight: 480,
+  };
+  if (plat.os === "windows") Object.assign(opts, { decorations: false, shadow: true });
+  if (plat.os === "macos") Object.assign(opts, { titleBarStyle: "overlay", hiddenTitle: true });
+  const w = new WebviewWindow(label, opts);
+  w.once("tauri://error", (e) => toast(`Couldn't open a window: ${JSON.stringify(e.payload)}`, "err"));
+}
+
+function initWindowChrome() {
+  document.querySelectorAll<HTMLButtonElement>("[data-win]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const a = b.dataset.win;
+      if (a === "min") appWindow.minimize();
+      else if (a === "max") appWindow.toggleMaximize();
+      else appWindow.close();
+    }),
+  );
+  const sync = async () => {
+    const root = document.documentElement.classList;
+    root.toggle("maximized", await appWindow.isMaximized().catch(() => false));
+    root.toggle("fullscreen", await appWindow.isFullscreen().catch(() => false));
+    layout();
+  };
+  appWindow.onResized(sync).catch(() => {});
+  sync();
+}
+
+// ───────────────────────── Toasts ─────────────────────────
+
+let toastTimer = 0;
+function toast(msg: string, kind: "" | "ok" | "err" = "", ms = 3500) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = `toast ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t.classList.add("hidden"), ms);
+}
+
+// ───────────────────────── Files (Taildrop) ─────────────────────────
+
+function initFileDrop() {
+  if (plat.mobile) return;
+  const zone = $("drop-zone");
+  getCurrentWebview()
+    .onDragDropEvent(async (e) => {
+      const p = e.payload;
+      if (!inSession || !currentTarget) return;
+      if (p.type === "enter" || p.type === "over") {
+        $("drop-sub").textContent = `Files arrive in the Downloads folder on ${currentTarget.label}.`;
+        zone.classList.remove("hidden");
+      } else if (p.type === "leave") {
+        zone.classList.add("hidden");
+      } else if (p.type === "drop") {
+        zone.classList.add("hidden");
+        const paths = p.paths;
+        if (!paths.length) return;
+        const what = paths.length === 1 ? (paths[0].split(/[\\/]/).pop() ?? "1 file") : `${paths.length} files`;
+        toast(`Sending ${what} to ${currentTarget.label}…`, "", 60000);
+        try {
+          await invoke("send_files", { host: currentTarget.host, paths });
+          toast(`Sent ${what} to ${currentTarget.label}. It's in their Downloads folder.`, "ok", 6000);
+        } catch (err) {
+          toast(`Couldn't send: ${err}`, "err", 9000);
+        }
+      }
+    })
+    .catch(() => {});
+}
+
+// ───────────────────────── Machine settings & Wake-on-LAN ─────────────────────────
+
+const machine = $<HTMLDialogElement>("machine");
+let machineTarget: Target | null = null;
+let mScale: "fit" | "native" = "fit";
+
+function setMScale(v: "fit" | "native") {
+  mScale = v;
+  $("m-scale").querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.classList.toggle("active", b.dataset.v === v));
+}
+$("m-scale").addEventListener("click", (e) => {
+  const v = (e.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.v;
+  if (v === "fit" || v === "native") setMScale(v);
+});
+
+function machineMsg(msg: string, kind = "") {
+  const m = $("machine-msg");
+  m.textContent = msg;
+  m.className = `hint ${kind}` + (msg ? "" : " hidden");
+}
+
+function openMachine(t: Target) {
+  machineTarget = t;
+  const p = prefs.get(t.host);
+  $("machine-title").textContent = `${t.label} settings`;
+  $("machine-sub").textContent = t.port === 5900 ? t.host : `${t.host}:${t.port}`;
+  $("machine-icon").innerHTML = iconFor(t.os);
+  $<HTMLInputElement>("m-label").value = p.label ?? t.label;
+  setMScale(p.scale ?? settings.scale);
+  $<HTMLInputElement>("m-cmd").checked = p.ctrlIsCmd ?? settings.ctrlIsCmd;
+  $<HTMLInputElement>("m-view").checked = p.viewOnly ?? false;
+  $<HTMLInputElement>("m-mac").value = p.mac ?? "";
+  $<HTMLInputElement>("m-relay").value = p.relay ?? localStorage.getItem("glance.relay.last") ?? "";
+  // Suggest online desktop machines on the tailnet as relays.
+  const list = $("relay-list");
+  list.replaceChildren();
+  for (const peer of peers) {
+    if (!peer.online || peer.ip === t.host || ["ios", "android"].includes(peer.os.toLowerCase())) continue;
+    const o = document.createElement("option");
+    o.value = peer.ip;
+    o.label = peer.name;
+    list.append(o);
+  }
+  machineMsg("");
+  machine.showModal();
+}
+
+function saveMachine() {
+  if (!machineTarget) return;
+  const t = machineTarget;
+  const relay = $<HTMLInputElement>("m-relay").value.trim();
+  const label = $<HTMLInputElement>("m-label").value.trim() || t.label;
+  prefs.set(t.host, {
+    label,
+    scale: mScale,
+    ctrlIsCmd: $<HTMLInputElement>("m-cmd").checked,
+    viewOnly: $<HTMLInputElement>("m-view").checked,
+    mac: $<HTMLInputElement>("m-mac").value.trim(),
+    relay,
+  });
+  if (relay) localStorage.setItem("glance.relay.last", relay);
+  if (view.host === t.host) {
+    loadView(t.host);
+    syncToggles();
+  }
+  renderPeers();
+}
+
+$("machine-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  saveMachine();
+  machine.close();
+});
+$("m-cancel").addEventListener("click", () => machine.close());
+$("m-wake").addEventListener("click", async () => {
+  if (!machineTarget) return;
+  saveMachine();
+  machineMsg("Sending wake signal…");
+  const r = await wakeMachine(machineTarget, false);
+  machineMsg(r.ok ? `Wake signal sent (${r.mac}). Give it up to a minute.` : (r.error ?? "Couldn't wake it."), r.ok ? "ok" : "err");
+});
+
+type WakeReply = { ok: boolean; mac?: string; error?: string };
+
+async function wakeMachine(t: Target, notify = true): Promise<WakeReply> {
+  const p = prefs.get(t.host);
+  const relay = p.relay || null;
+  if (!relay && plat.mobile) {
+    const r = { ok: false, error: "Phones can't send wake signals to another network. Set a wake relay in this machine's settings." };
+    if (notify) toast(r.error, "err", 8000);
+    return r;
+  }
+  if (notify) toast(`Waking ${t.label}…`, "", 20000);
+  const isTailnet = /^100\./.test(t.host);
+  const r = await invoke<WakeReply>("wake", { relay, ip: isTailnet ? t.host : null, mac: p.mac || null }).catch(
+    (e) => ({ ok: false, error: String(e) }) as WakeReply,
+  );
+  if (r.ok && r.mac && r.mac !== p.mac) prefs.set(t.host, { mac: r.mac });
+  if (notify) {
+    if (r.ok) toast(`Wake signal sent to ${t.label}. It can take up to a minute to come online.`, "ok", 7000);
+    else toast(r.error ?? "Couldn't wake it.", "err", 9000);
+  }
+  if (r.ok) {
+    // Look again once it has had time to wake.
+    for (const ms of [15000, 35000, 60000]) setTimeout(() => (plat.discovery ? loadPeers() : refreshSaved()), ms);
+  }
+  return r;
+}
+
+function refreshSaved() {
+  for (const host of Object.keys(prefs.all())) sharing.delete(host);
+  renderSaved();
+}
+
+/** Desktop: this computer can act as a wake relay for its own network. */
+function initRelay() {
+  if (plat.mobile || !isMainWindow) return;
+  const box = $<HTMLInputElement>("relay-on");
+  const status = $("relay-status");
+  const apply = async (on: boolean) => {
+    status.textContent = on ? "Starting…" : "Off. Other devices can't wake machines through this computer.";
+    status.className = "hint";
+    try {
+      const addr = await invoke<string | null>("relay_set", { enabled: on });
+      if (addr) {
+        status.textContent = `On. Other devices can use ${addr} as their wake relay while Glance is open here.`;
+        status.className = "hint ok";
+      }
+    } catch (e) {
+      status.textContent = `Couldn't start the relay: ${e}`;
+      status.className = "hint err";
+      box.checked = false;
+    }
+  };
+  box.checked = localStorage.getItem("glance.relay") === "1";
+  box.addEventListener("change", () => {
+    localStorage.setItem("glance.relay", box.checked ? "1" : "0");
+    apply(box.checked);
+  });
+  if (box.checked) apply(true);
+  else status.textContent = "Off. Other devices can't wake machines through this computer.";
+}
+
+// ───────────────────────── Shortcut sheet ─────────────────────────
+
+const shortcutsDlg = $<HTMLDialogElement>("shortcuts");
+function openShortcuts() {
+  const mac = plat.os === "macos";
+  const chord = mac ? "⌃ ⌥ ⇧" : "Ctrl + Alt + Shift";
+  const row = (k: string, d: string) => `<tr><td><kbd>${k}</kbd></td><td>${d}</td></tr>`;
+  let html = "";
+  if (plat.mobile) {
+    html += `<h4>Touch</h4><table class="keys">${[
+      row("Drag", "Move the pointer"),
+      row("Tap", "Click"),
+      row("Tap, then hold and drag", "Drag (click and hold)"),
+      row("Two-finger tap", "Right-click"),
+      row("Two-finger drag", "Scroll"),
+      row("Pinch", "Zoom"),
+    ].join("")}</table>`;
+  } else {
+    html += `<h4>Glance</h4><table class="keys">${[
+      row(`${chord} + F`, "Full screen"),
+      row(`${chord} + S`, "Fit to window / actual pixels"),
+      row(`${chord} + V`, "View only on/off"),
+      row(`${chord} + M`, "Next monitor (when the machine has several)"),
+      row(`${chord} + N`, "New window"),
+      row(`${chord} + Q`, "Disconnect"),
+      row(`${chord} + /`, "This list"),
+    ].join("")}</table>
+    <p class="hint">Move the mouse to the top edge to show the toolbar. Drop files onto the screen to send them with Taildrop.</p>`;
+  }
+  if (!mac) {
+    html += `<h4>Windows keys on a Mac${plat.mobile ? "" : " (with Ctrl → ⌘ on)"}</h4><table class="keys">${[
+      row("Left Ctrl", "⌘ Command, so Ctrl+C / V / X / Z / A / Tab work as on Windows"),
+      row("Right Ctrl, or the Windows key", "⌃ Control"),
+      row("Alt", "⌥ Option"),
+      row("Ctrl + Space", "Spotlight"),
+      row("Ctrl + Q / W", "Quit app / close window"),
+      row("Ctrl + Shift + 4", "Screenshot of an area"),
+    ].join("")}</table>`;
+  } else {
+    html += `<h4>Keys</h4><p class="hint">⌘, ⌥, ⌃ and ⇧ go to the remote machine as they are. On Windows and Linux machines, ⌘ acts as the Windows / Super key.</p>`;
+  }
+  $("shortcuts-body").innerHTML = html;
+  shortcutsDlg.showModal();
+}
+$("shortcuts-close").addEventListener("click", () => shortcutsDlg.close());
+shortcutsDlg.addEventListener("click", (e) => e.target === shortcutsDlg && shortcutsDlg.close());
+shortcutsDlg.addEventListener("close", () => inSession && canvas.focus());
+
 async function boot() {
   try {
     plat = await invoke<Platform>("platform");
@@ -771,15 +1252,30 @@ async function boot() {
 
   // On a Mac the real ⌘ key already maps to Command, so the Ctrl→⌘ remap is off and hidden.
   if (localStorage.getItem("glance.ctrlIsCmd") === null) settings.ctrlIsCmd = plat.os === "windows";
+  view.ctrlIsCmd = settings.ctrlIsCmd;
   $("tb-cmd").classList.toggle("hidden", plat.os === "macos" || plat.mobile);
+  $("m-cmd-row").classList.toggle("hidden", plat.os === "macos" || plat.mobile);
   $("tb-full").classList.toggle("hidden", plat.mobile);
+  $("tb-newwin").classList.toggle("hidden", plat.mobile);
   $("tb-kbd").classList.toggle("hidden", !plat.mobile);
+  document.querySelectorAll(".desktop-only").forEach((e) => e.classList.toggle("hidden", plat.mobile));
 
   syncToggles();
+  initWindowChrome();
+  initFileDrop();
+  if (windowTarget) {
+    // A window opened for one machine: straight to its login.
+    $("home").classList.add("hidden");
+    openLogin(windowTarget);
+    return;
+  }
   initSettings({
     mobile: plat.mobile,
+    // Only the main window checks for updates.
+    checks: isMainWindow,
     busy: () => inSession || $<HTMLDialogElement>("login").open,
   });
+  initRelay();
   if (plat.discovery) {
     loadPeers();
   } else {

@@ -58,6 +58,8 @@ type Opts = {
   mobile: boolean;
   /** True while connected to a machine: never restart the app then. */
   busy: () => boolean;
+  /** Check for updates in the background (only one window should). */
+  checks?: boolean;
 };
 
 type Found = {
@@ -249,7 +251,7 @@ export function initSettings(opts: Opts) {
 
   // Automatic checks
   async function background(atLaunch: boolean) {
-    if (mode === "off") return;
+    if (mode === "off" || opts.checks === false) return;
     const f = await runCheck(false);
     if (!f || opts.mobile || mode !== "auto") return;
     if (atLaunch && !opts.busy()) {

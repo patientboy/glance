@@ -21,7 +21,9 @@ starts from your tailnet instead.
 - **Any VNC server on your tailnet.** Works with any standard RFB/VNC server on any OS.
   - **macOS Screen Sharing:** log in with your macOS username and password (Apple Remote
     Desktop auth, RFB security type 30).
-  - **TightVNC, UltraVNC, x11vnc, TigerVNC, GNOME, KDE, droidVNC-NG, etc.:** a classic VNC
+  - **TigerVNC, wayvnc, Raspberry Pi:** encrypted logins with a username and password
+    (RSA-AES, and VeNCrypt with a TLS certificate).
+  - **TightVNC, UltraVNC, x11vnc, GNOME, KDE, droidVNC-NG, etc.:** a classic VNC
     password, or no password.
 - **Saved machines.** Anything you've connected to by Tailscale IP or MagicDNS name stays
   one tap away. That's also how the phone versions work, where discovery isn't possible.
@@ -33,6 +35,22 @@ starts from your tailnet instead.
   and passwords saved in the OS keychain (Windows Credential Manager / Apple Keychain).
 - **Keyboard mapping for Windows → Mac.** Optionally, left Ctrl acts as ⌘ Command, so
   Ctrl+C/V/Z/Tab behave the way your hands expect.
+- **Per-machine settings.** Name, scaling, Ctrl → ⌘ and view-only are remembered for each
+  machine (card menu ⋯ → *Machine settings*).
+- **Several machines at once.** Ctrl-click (or middle-click) a machine, or use the toolbar's
+  new-window button, to open it in its own window.
+- **Multiple monitors.** When the remote machine has several screens, pick one from the
+  toolbar or press Ctrl+Alt+Shift+M to step through them.
+- **View-only mode** for watching without touching, and a **shortcut sheet**
+  (Ctrl+Alt+Shift+/).
+- **Drag and drop files** onto the remote screen to send them with
+  [Taildrop](https://tailscale.com/kb/1106/taildrop). They land in the other machine's
+  Downloads folder. (Images too: drop them as files.)
+- **Wake-on-LAN through your tailnet.** A sleeping machine can't be reached over Tailscale,
+  and wake signals don't cross networks, so Glance on another always-on computer on the same
+  network relays them (Settings → *Wake relay*). The relay learns MAC addresses by itself.
+  See [Wake-on-LAN](docs/tailscale.md#wake-sleeping-machines).
+- **Edge-to-edge window** on Windows and macOS, with no separate title bar.
 - **Touch controls** on phones and tablets (see below).
 - **Light, dark or system theme**, including the window's title bar.
 - **Updates in the app** on Windows and macOS: automatic, ask first, or off, plus *Check
@@ -46,7 +64,7 @@ Get the latest version from **[Releases](https://github.com/patientboy/glance/re
 | --- | --- | --- |
 | Windows 10/11 | [`Glance-windows-x64-setup.exe`](https://github.com/patientboy/glance/releases/latest/download/Glance-windows-x64-setup.exe) | Run the installer. Windows SmartScreen may warn because the app isn't code-signed: **More info → Run anyway**. |
 | macOS 11+ (Apple Silicon + Intel) | [`Glance-macos-universal.dmg`](https://github.com/patientboy/glance/releases/latest/download/Glance-macos-universal.dmg) | Drag to Applications. The app isn't notarized, so the first launch is **right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*). |
-| Android | [`Glance-android.apk`](https://github.com/patientboy/glance/releases/latest/download/Glance-android.apk) | Open it on the phone (allow "install unknown apps"). Each release is signed with a new key for now, so uninstall the old version first. |
+| Android | [`Glance-android.apk`](https://github.com/patientboy/glance/releases/latest/download/Glance-android.apk) | Open it on the phone (allow "install unknown apps"). From 0.3.0 on, new versions install over old ones. Coming from 0.2.x or earlier, uninstall the old version once first. |
 | iPhone / iPad | [`Glance-ios-unsigned.ipa`](https://github.com/patientboy/glance/releases/latest/download/Glance-ios-unsigned.ipa) | Unsigned: install with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your Apple ID. With a free Apple ID the install lasts 7 days. |
 
 Windows and macOS update themselves after that. See **Settings (gear icon) → Updates**.
@@ -104,6 +122,10 @@ public key is in `tauri.conf.json` → `plugins.updater.pubkey`. **Keep a backup
 private key**: if it's lost, installed copies can't verify new updates and have to be
 reinstalled by hand.
 
+Android APKs are signed with a permanent key from two more secrets, `ANDROID_KEYSTORE_B64`
+(a base64-encoded PKCS12 keystore with the alias `glance`) and `ANDROID_KEYSTORE_PASSWORD`.
+Back that keystore up too: phones only accept updates signed with the same key.
+
 ## Develop
 
 ```powershell
@@ -124,8 +146,9 @@ target-dir = "C:/somewhere/outside/onedrive/glance"
 
 ## Layout
 
-- `src-tauri/src/tailscale.rs`: tailnet discovery
+- `src-tauri/src/tailscale.rs`: tailnet discovery, Taildrop
+- `src-tauri/src/wake.rs`: Wake-on-LAN and the wake relay
 - `src-tauri/src/rfb/`: RFB/VNC protocol (`mod.rs` session/handshake/update loop, `auth.rs`
-  VNC + Apple auth, `decode.rs` ZRLE/Tight/JPEG, `batch.rs` binary UI event format)
+  VNC + Apple auth, `secure.rs` RSA-AES and VeNCrypt, `decode.rs` ZRLE/Tight/JPEG, `batch.rs` binary UI event format)
 - `src/main.ts`: UI, canvas rendering, mouse/keyboard; `src/keys.ts`: keysym mapping;
   `src/touch.ts` and `src/softkbd.ts`: phone controls

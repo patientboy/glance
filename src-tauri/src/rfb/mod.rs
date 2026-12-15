@@ -4,6 +4,7 @@ mod auth;
 mod batch;
 mod decode;
 mod io;
+mod secure;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -19,6 +20,9 @@ use tokio::task::AbortHandle;
 use batch::*;
 use decode::Decoders;
 use io::Rd;
+
+pub type BoxR = Box<dyn AsyncRead + Unpin + Send>;
+pub type BoxW = Box<dyn AsyncWrite + Unpin + Send>;
 
 /// Receives binary UI events (see `batch.rs` for the format).
 pub type Sink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
@@ -89,17 +93,12 @@ pub async fn start(opts: ConnectOptions, sink: Sink, clip: ClipSink) -> Result<S
         .with_context(|| format!("Couldn't reach {target}"))?;
     stream.set_nodelay(true)?;
     let (r, w) = stream.into_split();
-    start_on(r, w, opts, sink, clip).await
+    start_on(Box::new(r), Box::new(w), opts, sink, clip).await
 }
 
 /// Run a session over any byte stream (split out so tests can drive it with a fake server).
-pub async fn start_on<R, W>(r: R, mut w: W, opts: ConnectOptions, sink: Sink, clip: ClipSink) -> Result<Session>
-where
-    R: AsyncRead + Unpin + Send + 'static,
-    W: AsyncWrite + Unpin + Send + 'static,
-{
-    let mut rd = Rd::new(r);
-    tokio::time::timeout(Duration::from_secs(30), handshake(&mut rd, &mut w, &opts))
+pub async fn start_on(r: BoxR, w: BoxW, opts: ConnectOptions, sink: Sink, clip: ClipSink) -> Result<Session> {
+    let (mut rd, mut w, crypto_tasks) = tokio::time::timeout(Duration::from_secs(45), handshake(Rd::new(r), w, &opts))
         .await
         .map_err(|_| anyhow!("Timed out while logging in"))??;
 
@@ -129,14 +128,13 @@ where
     });
     let reader = tokio::spawn(reader_task(rd, tx.clone(), sink.clone(), clip, width, height, stats.clone()));
     let ticker = tokio::spawn(stats_loop(stats, sink));
-    Ok(Session { tx, tasks: vec![writer.abort_handle(), reader.abort_handle(), ticker.abort_handle()] })
+    let mut tasks = vec![writer.abort_handle(), reader.abort_handle(), ticker.abort_handle()];
+    tasks.extend(crypto_tasks);
+    Ok(Session { tx, tasks })
 }
 
-async fn handshake<R, W>(rd: &mut Rd<R>, w: &mut W, opts: &ConnectOptions) -> Result<()>
-where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
-{
+/// Version + security handshake. Encrypted logins replace the streams, so they're returned.
+async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions) -> Result<(Rd<BoxR>, BoxW, Vec<AbortHandle>)> {
     let ver = rd.bytes(12).await.context("The server closed the connection before saying hello")?;
     if &ver[..4] != b"RFB " {
         bail!("That port isn't a VNC server");
@@ -150,20 +148,28 @@ where
     let chosen: u8 = if minor >= 7 {
         let n = rd.u8().await? as usize;
         if n == 0 {
-            bail!("Server refused the connection: {}", read_reason(rd).await?);
+            bail!("Server refused the connection: {}", read_reason(&mut rd).await?);
         }
         let types = rd.bytes(n).await?;
         let has = |t: u8| types.contains(&t);
+        let pw = !opts.password.is_empty();
+        // Preference: macOS login, RSA-AES (encrypted), VNC password, VeNCrypt TLS, none.
         let chosen = if has(30) && !opts.username.is_empty() {
             30
-        } else if has(2) && !opts.password.is_empty() {
+        } else if has(secure::RA2_256) && pw {
+            secure::RA2_256
+        } else if has(secure::RA2) && pw {
+            secure::RA2
+        } else if has(2) && pw {
             2
+        } else if has(secure::VENCRYPT) && (pw || !has(1)) {
+            secure::VENCRYPT
         } else if has(1) {
             1
         } else if has(30) {
             bail!("This Mac needs your macOS username and password.")
-        } else if has(2) {
-            bail!("This server needs a VNC password.")
+        } else if has(2) || has(secure::RA2) || has(secure::RA2_256) {
+            bail!("This server needs a password.")
         } else {
             bail!("No supported login method (server offers security types {types:?})")
         };
@@ -171,14 +177,23 @@ where
         chosen
     } else {
         match rd.u32().await? {
-            0 => bail!("Server refused the connection: {}", read_reason(rd).await?),
+            0 => bail!("Server refused the connection: {}", read_reason(&mut rd).await?),
             t @ (1 | 2) => t as u8,
             t => bail!("Unsupported security type {t}"),
         }
     };
 
+    let mut tasks = Vec::new();
     match chosen {
         1 => {}
+        secure::RA2 | secure::RA2_256 => {
+            let up = secure::rsa_aes(rd, w, chosen, &opts.username, &opts.password).await?;
+            (rd, w, tasks) = (up.rd, up.w, up.tasks);
+        }
+        secure::VENCRYPT => {
+            let up = secure::vencrypt(rd, w, &opts.host, &opts.username, &opts.password).await?;
+            (rd, w, tasks) = (up.rd, up.w, up.tasks);
+        }
         2 => {
             let mut challenge = [0u8; 16];
             rd.fill(&mut challenge).await?;
@@ -204,14 +219,14 @@ where
     if chosen != 1 || minor >= 8 {
         let result = rd.u32().await.map_err(|_| anyhow!("Login failed. Check your username and password."))?;
         if result != 0 {
-            let reason = if minor >= 8 { read_reason(rd).await.unwrap_or_default() } else { String::new() };
+            let reason = if minor >= 8 { read_reason(&mut rd).await.unwrap_or_default() } else { String::new() };
             if reason.is_empty() {
                 bail!("Login failed. Check your username and password.");
             }
             bail!("Login failed: {reason}");
         }
     }
-    Ok(())
+    Ok((rd, w, tasks))
 }
 
 async fn read_reason<R: AsyncRead + Unpin>(rd: &mut Rd<R>) -> Result<String> {
@@ -233,6 +248,7 @@ fn set_encodings(q: Quality) -> Vec<u8> {
     const CURSOR: i32 = -239;
     const DESKTOP_SIZE: i32 = -223;
     const LAST_RECT: i32 = -224;
+    const EXTENDED_DESKTOP_SIZE: i32 = -308; // screen layout, for picking one monitor
     let quality = |level: i32| -32 + level;
     let compress = |level: i32| -256 + level;
 
@@ -240,7 +256,7 @@ fn set_encodings(q: Quality) -> Vec<u8> {
         Quality::Sharp => vec![ZRLE, TIGHT, HEXTILE, COPYRECT, RAW],
         _ => vec![TIGHT, ZRLE, HEXTILE, COPYRECT, RAW],
     };
-    e.extend([CURSOR, DESKTOP_SIZE, LAST_RECT]);
+    e.extend([CURSOR, EXTENDED_DESKTOP_SIZE, DESKTOP_SIZE, LAST_RECT]);
     match q {
         Quality::Sharp => e.push(compress(1)), // no JPEG quality level â†’ Tight stays lossless
         Quality::Balanced => e.extend([quality(8), compress(2)]),
@@ -372,8 +388,10 @@ async fn read_loop<R: AsyncRead + Unpin>(
                         break; // LastRect
                     }
                     decode_rect(&mut rd, &mut dec, &mut batch, x, y, rw, rh, enc).await?;
-                    if enc == -223 {
-                        (w, h, resized) = (rw, rh, true);
+                    // ExtendedDesktopSize: y is the status; non-zero means "your request failed".
+                    if enc == -223 || (enc == -308 && y == 0) {
+                        resized = resized || (rw, rh) != (w, h);
+                        (w, h) = (rw, rh);
                     }
                 }
                 if !batch.is_empty() {
@@ -442,6 +460,24 @@ async fn decode_rect<R: AsyncRead + Unpin>(
             batch.pixels(x, y, w, h, &img);
         }
         -223 => batch.resize(w, h),
+        -308 => {
+            let n = rd.u8().await? as usize;
+            rd.skip(3).await?;
+            let mut screens = Vec::with_capacity(n);
+            for _ in 0..n {
+                let _id = rd.u32().await?;
+                let sx = rd.u16().await?;
+                let sy = rd.u16().await?;
+                let sw = rd.u16().await?;
+                let sh = rd.u16().await?;
+                let _flags = rd.u32().await?;
+                screens.push([sx, sy, sw, sh]);
+            }
+            if y == 0 {
+                batch.resize(w, h);
+                batch.screens(&screens);
+            }
+        }
         -239 => {
             let px = rd.bytes(uw * uh * 4).await?;
             let row = (uw + 7) / 8;
@@ -678,7 +714,7 @@ mod tests {
             password: "s3cret".into(),
             quality: Quality::Balanced,
         };
-        let session = start_on(cr, cw, opts, sink, clip).await.expect("handshake");
+        let session = start_on(Box::new(cr), Box::new(cw), opts, sink, clip).await.expect("handshake");
         let _keep = tokio::time::timeout(Duration::from_secs(5), server_task).await.unwrap().unwrap();
 
         let evs = events.lock().unwrap().clone();

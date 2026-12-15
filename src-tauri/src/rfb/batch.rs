@@ -5,6 +5,7 @@
 //!   BATCH  : count u32, then `count` records: [kind u8][x u16][y u16][w u16][h u16] + payload
 //!            PIXELS: w*h*4 RGBA · COPY: sx u16, sy u16 · FILL: RGBA · RESIZE: none
 //!            CURSOR: x,y = hotspot, w*h*4 RGBA
+//!            SCREENS: x = count, then count × (x u16, y u16, w u16, h u16)
 //!   STATS  : fps u32, kbps u32
 //!   BELL   : none
 //!   CLOSED : reason utf8
@@ -20,6 +21,7 @@ pub const K_COPY: u8 = 1;
 pub const K_FILL: u8 = 2;
 pub const K_RESIZE: u8 = 3;
 pub const K_CURSOR: u8 = 4;
+pub const K_SCREENS: u8 = 5;
 
 pub struct Batch {
     buf: Vec<u8>,
@@ -66,6 +68,16 @@ impl Batch {
     pub fn cursor(&mut self, hx: u16, hy: u16, w: u16, h: u16, rgba: &[u8]) {
         self.head(K_CURSOR, hx, hy, w, h);
         self.buf.extend_from_slice(rgba);
+    }
+
+    /// The remote machine's monitors, as rectangles in the framebuffer.
+    pub fn screens(&mut self, screens: &[[u16; 4]]) {
+        self.head(K_SCREENS, screens.len() as u16, 0, 0, 0);
+        for s in screens {
+            for v in s {
+                self.buf.extend_from_slice(&v.to_le_bytes());
+            }
+        }
     }
 
     pub fn is_empty(&self) -> bool {
