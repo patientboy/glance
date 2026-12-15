@@ -412,13 +412,37 @@ mod tests {
     async fn login(key: RsaPrivateKey, ep: &str, approved: Option<&str>) -> Result<()> {
         let (client, server) = tokio::io::duplex(1 << 16);
         let (cr, cw) = tokio::io::split(client);
-        let (sr, mut sw) = tokio::io::split(server);
+        let (sr, sw) = tokio::io::split(server);
 
         let srv = tokio::spawn(async move {
+            let up = serve_rsa(key, Rd::new(Box::new(sr) as BoxR), Box::new(sw), None).await?;
+            Some(up)
+        });
+
+        let rd = Rd::new(Box::new(cr) as BoxR);
+        let expect = Expect { endpoint: ep, approved };
+        let result = rsa_aes(rd, Box::new(cw), RA2, "pi", "raspberry", &expect).await;
+        match result {
+            Ok(mut up) => {
+                assert_eq!(up.rd.u32().await.unwrap(), 0);
+                assert!(srv.await.unwrap().is_some());
+                Ok(())
+            }
+            Err(e) => {
+                // Dropping the client's halves closes the pipe: the server must have read nothing.
+                assert!(srv.await.unwrap().is_none(), "the client sent data to an untrusted server");
+                Err(e)
+            }
+        }
+    }
+
+    /// TigerVNC's side of an RSA-AES login (type 5), from its key message on. Checks the
+    /// credentials are pi / raspberry, then accepts them, or refuses with `refuse` as the reason.
+    /// None when the client hung up without sending anything.
+    async fn serve_rsa(key: RsaPrivateKey, mut rd: Rd<BoxR>, mut sw: BoxW, refuse: Option<&str>) -> Option<Upgraded> {
+        {
             let server_msg = server_msg(&key);
             sw.write_all(&server_msg).await.unwrap();
-
-            let mut rd = Rd::new(Box::new(sr) as BoxR);
             let Ok(cbits) = rd.u32().await else {
                 return None; // the client hung up without sending a byte
             };
@@ -452,26 +476,73 @@ mod tests {
             let pl = up.rd.u8().await.unwrap() as usize;
             let pass = up.rd.bytes(pl).await.unwrap();
             assert_eq!((user.as_slice(), pass.as_slice()), (&b"pi"[..], &b"raspberry"[..]));
-            up.w.write_all(&0u32.to_be_bytes()).await.unwrap(); // SecurityResult OK, encrypted
+            match refuse {
+                None => up.w.write_all(&0u32.to_be_bytes()).await.unwrap(), // SecurityResult OK, encrypted
+                Some(reason) => {
+                    let mut m = 1u32.to_be_bytes().to_vec();
+                    m.extend((reason.len() as u32).to_be_bytes());
+                    m.extend(reason.as_bytes());
+                    up.w.write_all(&m).await.unwrap();
+                }
+            }
             up.w.flush().await.unwrap();
             Some(up)
-        });
-
-        let rd = Rd::new(Box::new(cr) as BoxR);
-        let expect = Expect { endpoint: ep, approved };
-        let result = rsa_aes(rd, Box::new(cw), RA2, "pi", "raspberry", &expect).await;
-        match result {
-            Ok(mut up) => {
-                assert_eq!(up.rd.u32().await.unwrap(), 0);
-                assert!(srv.await.unwrap().is_some());
-                Ok(())
-            }
-            Err(e) => {
-                // Dropping the client's halves closes the pipe: the server must have read nothing.
-                assert!(srv.await.unwrap().is_none(), "the client sent data to an untrusted server");
-                Err(e)
-            }
         }
+    }
+
+    /// A server offering RSA-AES and Apple's login gets RSA-AES; when that login fails, the
+    /// client reports it and never falls back to Apple's (which would send the password
+    /// without any check of the server).
+    #[tokio::test]
+    async fn failed_rsa_aes_login_never_falls_back_to_ard() {
+        use super::super::{start_on, ClipSink, ConnectOptions, Quality, Sink};
+        let key = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
+        let fp = trust::fingerprint(&server_msg(&key));
+        let attempt = |trust: Option<String>| {
+            let key = key.clone();
+            async move {
+                let (client, server) = tokio::io::duplex(1 << 16);
+                let (cr, cw) = tokio::io::split(client);
+                let (sr, mut sw) = tokio::io::split(server);
+                let srv = tokio::spawn(async move {
+                    sw.write_all(b"RFB 003.008\n").await.unwrap();
+                    let mut rd = Rd::new(Box::new(sr) as BoxR);
+                    let version = rd.bytes(12).await.unwrap();
+                    sw.write_all(&[2, 30, RA2]).await.unwrap();
+                    let chosen = rd.u8().await.unwrap();
+                    let up = if chosen == RA2 { serve_rsa(key, rd, Box::new(sw), Some("Authentication failed")).await } else { None };
+                    (version, chosen, up.is_some())
+                });
+                let opts = ConnectOptions {
+                    host: "rsa-fallback".into(),
+                    port: 5900,
+                    username: "pi".into(),
+                    password: "raspberry".into(),
+                    quality: Quality::Balanced,
+                    trust,
+                    unverified: None,
+                    tailnet: true,
+                };
+                let sink: Sink = Arc::new(|_| {});
+                let clip: ClipSink = Arc::new(|_| {});
+                let err = match start_on(Box::new(cr), Box::new(cw), opts, sink, clip).await {
+                    Ok(_) => panic!("the login should have failed"),
+                    Err(e) => format!("{e:#}"),
+                };
+                (err, srv.await.unwrap())
+            }
+        };
+        // First time: the key is new, so the person is asked (nothing sent past the choice).
+        let (err, (_, chosen, _)) = attempt(None).await;
+        assert!(err.starts_with(trust::MARKER), "{err}");
+        assert_eq!(chosen, RA2);
+        // Approved, and the server refuses the password: a login failure, not a question, and
+        // the only login the client chose was RSA-AES.
+        let (err, (version, chosen, logged_in)) = attempt(Some(fp)).await;
+        assert_eq!(version, b"RFB 003.008\n");
+        assert_eq!(chosen, RA2);
+        assert!(logged_in, "the RSA-AES exchange completed");
+        assert_eq!(err, "Login failed: Authentication failed");
     }
 
 /// A fake VeNCrypt X509Plain server with the given certificate. Returns the login it

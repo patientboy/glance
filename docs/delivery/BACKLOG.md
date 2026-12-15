@@ -38,6 +38,7 @@ checked. Evidence names tests, commands or work items.
 | UX-03 | P1 | Onboarding: Tailscale state, host setup per OS, first-frame activation | not started |
 | UX-04 | P1 | Session toolbar: pin, quality, clipboard and transfer controls, discoverable shortcuts | not started |
 | UX-05 | P1 | Tabs and detached windows: preferences and focus preserved; background rendering measured | not started (tabs shipped in 0.4.1) |
+| UX-06 | P1 | Accessibility basics app-wide: `:focus-visible` ring on every control, `prefers-reduced-motion` for dialog/overlay/spinner animations, live region for toasts, Dark primary-button text contrast (white on `#6d8bff` is 3.1:1); fold into WI-002 (from WI-001 UX review) | not started |
 | SEC-06 | P1 | Clipboard policy (off / manual / both ways); hide vs remove vs forget credentials | not started |
 
 ## Expansion

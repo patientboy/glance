@@ -426,7 +426,7 @@ $("login-form").addEventListener("submit", async (e) => {
   showLoginError("");
   setLoginBusy(true);
   try {
-    await withTrust(t, (trust) => startSession(t, username, password, quality, undefined, trust));
+    await withTrust(t, (answer) => startSession(t, username, password, quality, undefined, answer));
     prefs.set(t.host, { username, quality, label: t.label, port: t.port, os: t.os, saved: true, used: Date.now() });
     if (plat.savePasswords) {
       // An empty username is a VNC password: it's saved too (under the machine alone).
@@ -441,9 +441,11 @@ $("login-form").addEventListener("submit", async (e) => {
     login.close();
   } catch (err) {
     showLoginError(errText(err));
-  } finally {
-    setLoginBusy(false);
+    setLoginBusy(false); // so the password field can take focus (Connect was disabled)
+    $("login-pass").focus();
+    return;
   }
+  setLoginBusy(false);
 });
 
 $("login-cancel").addEventListener("click", () => {
@@ -488,7 +490,8 @@ type Tab = {
   connected: boolean;
   /** Why it disconnected, shown when the tab is opened. */
   closed: string | null;
-  lastConnect: { username: string; password: string; quality: Quality } | null;
+  /** What this tab last connected with; `login` is a warning it answered (reused on Reconnect). */
+  lastConnect: { username: string; password: string; quality: Quality; login?: Login } | null;
   fb: HTMLCanvasElement;
   fbW: number;
   fbH: number;
@@ -522,7 +525,7 @@ function newTab(t: Target): Tab {
 }
 
 /** Connects a new tab, or reconnects `tab`. */
-async function startSession(t: Target, username: string, password: string, q: Quality, tab?: Tab, trust?: string) {
+async function startSession(t: Target, username: string, password: string, q: Quality, tab?: Tab, answer: Answer = {}) {
   const s = tab ?? newTab(t);
   const my = ++s.gen;
   const channel = new Channel<ArrayBuffer | number[]>();
@@ -534,10 +537,11 @@ async function startSession(t: Target, username: string, password: string, q: Qu
   };
   await invoke("connect", {
     sid: s.sid,
-    opts: { host: t.host, port: t.port, username, password, quality: q, trust: trust ?? null },
+    opts: { host: t.host, port: t.port, username, password, quality: q, trust: answer.trust ?? null, unverified: answer.unverified ?? null },
     onEvent: channel,
   });
-  s.lastConnect = { username, password, quality: q };
+  // Only after it worked: Reconnect may answer the same warning again, never "remember" it.
+  s.lastConnect = { username, password, quality: q, login: answer.unverified?.login };
   s.connected = true;
   s.closed = null;
   if (!tab) {
@@ -1176,10 +1180,10 @@ $("overlay-back").addEventListener("click", endSession);
 $("overlay-retry").addEventListener("click", async () => {
   const tab = active;
   if (!tab?.lastConnect) return;
-  const { username, password, quality: q } = tab.lastConnect;
+  const { username, password, quality: q, login } = tab.lastConnect;
   showOverlay("Reconnecting…", tab.target.label, true);
   try {
-    await withTrust(tab.target, (trust) => startSession(tab.target, username, password, q, tab, trust));
+    await withTrust(tab.target, (answer) => startSession(tab.target, username, password, q, tab, answer), login);
   } catch (err) {
     if (active === tab) showOverlay("Couldn't reconnect", errText(err), false);
   }
@@ -1217,26 +1221,102 @@ function untrustedFrom(err: unknown): Untrusted | null {
  * approve that exact identity, connects once more with it. Nothing depending on the password
  * has been sent to the server when the question is asked.
  */
-async function withTrust(t: Target, connect: (trust?: string) => Promise<void>) {
-  let trust: string | undefined;
-  // A server can show yet another identity on the retry: ask again (a few times at most).
+async function withTrust(t: Target, connect: (answer: Answer) => Promise<void>, answered?: Login) {
+  const answer: Answer = {};
+  // A server can show yet another identity or login on the retry: ask again (a few times at most).
   for (let attempt = 0; ; attempt++) {
     try {
-      return await connect(trust);
+      return await connect({ ...answer });
     } catch (err) {
       const u = untrustedFrom(err);
-      if (!u) throw err;
-      if (attempt >= 2) throw new Error("Not connected: this server keeps showing a different identity.");
-      if (!(await askTrust(t, u))) {
+      const w = u ? null : unverifiedFrom(err);
+      if (!u && !w) throw err;
+      if (attempt >= 2) {
         throw new Error(
-          u.previous
-            ? "Not connected: this server's identity has changed and you didn't approve the new one."
-            : "Not connected: you didn't confirm this server's identity.",
+          u ? "Not connected: this server keeps showing a different identity." : "Not connected: this server keeps changing how it logs in.",
         );
       }
-      trust = u.fingerprint;
+      if (u) {
+        if (!(await askTrust(t, u))) {
+          throw new Error(
+            u.previous
+              ? "Not connected: this server's identity has changed and you didn't approve the new one."
+              : "Not connected: you didn't confirm this server's identity.",
+          );
+        }
+        answer.trust = u.fingerprint;
+      } else if (w) {
+        // Reconnect: this tab already said yes to this login (never "remember" again).
+        if (answered === w.login && !answer.unverified) {
+          answer.unverified = { login: w.login, remember: false };
+          continue;
+        }
+        const r = await askUnverified(t, w);
+        if (!r.go) throw new Error("Not connected: your password wasn't sent.");
+        answer.unverified = { login: w.login, remember: r.remember && w.can_remember };
+      }
     }
   }
+}
+
+// ───────── Logins without server identity (Mac Screen Sharing, VNC password) ─────────
+
+type Login = "ard" | "vnc";
+/** A server that wants a login Glance can't check it with (from the Rust side's `trust.rs`). */
+type Unverified = { endpoint: string; login: Login; can_remember: boolean };
+/** Answers to the questions above, sent back with the next attempt (Rust checks them). */
+type Answer = { trust?: string; unverified?: { login: Login; remember: boolean } };
+const LOGIN_MARKER = "UNVERIFIED_LOGIN ";
+
+/** As strict as `untrustedFrom`: only an error that *is* the marker counts. */
+function unverifiedFrom(err: unknown): Unverified | null {
+  const s = errText(err);
+  if (!s.startsWith(LOGIN_MARKER)) return null;
+  try {
+    const u = JSON.parse(s.slice(LOGIN_MARKER.length)) as Unverified;
+    return u && typeof u.endpoint === "string" && (u.login === "ard" || u.login === "vnc")
+      ? { ...u, can_remember: u.can_remember === true }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+const unverifiedDlg = $<HTMLDialogElement>("unverified");
+function askUnverified(t: Target, u: Unverified): Promise<{ go: boolean; remember: boolean }> {
+  const named = t.label && t.label !== t.host;
+  const who = named ? t.label : "This machine";
+  const really = named ? `is really ${t.label}` : "is the machine you mean";
+  $("unverified-sub").textContent = t.port === 5900 ? t.host : `${t.host}:${t.port}`;
+  $("unverified-msg").textContent =
+    u.login === "ard"
+      ? `${who} uses the Mac Screen Sharing login, so Glance can't check that the server answering ${really}. If you connect, your macOS username and password go to whichever server answers. Nothing has been sent yet.`
+      : `${who} uses a VNC password login, so Glance can't check that the server answering ${really}. If you connect, whichever server answers gets enough to work out your VNC password. Nothing has been sent yet.`;
+  const box = $<HTMLInputElement>("unverified-remember");
+  box.checked = false;
+  // Only on a Tailscale address, where Tailscale itself proves which machine answers.
+  $("unverified-remember-row").classList.toggle("hidden", !u.can_remember);
+  const ok = $("unverified-ok");
+  const cancel = $("unverified-cancel");
+  return new Promise((resolve) => {
+    const done = (go: boolean) => {
+      ok.removeEventListener("click", yes);
+      cancel.removeEventListener("click", no);
+      unverifiedDlg.removeEventListener("cancel", no);
+      if (unverifiedDlg.open) unverifiedDlg.close();
+      resolve({ go, remember: go && box.checked });
+    };
+    const yes = () => done(true);
+    const no = (e?: Event) => {
+      e?.preventDefault();
+      done(false);
+    };
+    ok.addEventListener("click", yes);
+    cancel.addEventListener("click", no);
+    unverifiedDlg.addEventListener("cancel", no);
+    unverifiedDlg.showModal();
+    cancel.focus(); // the safe choice
+  });
 }
 
 const trustDlg = $<HTMLDialogElement>("trust");
@@ -1476,7 +1556,7 @@ $("m-forget-id").addEventListener("click", async () => {
   const t = machineTarget;
   try {
     await invoke("forget_server_identity", { host: t.host, port: t.port });
-    machineMsg("Forgotten. Glance will ask you to confirm this server's identity next time you connect.", "ok");
+    machineMsg("Forgotten. Next time you connect, Glance will ask you to confirm this server's identity, or warn you if it can't.", "ok");
   } catch (e) {
     machineMsg(`Couldn't forget it: ${e}`, "err");
   }

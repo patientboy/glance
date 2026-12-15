@@ -89,3 +89,14 @@ test("on Windows, a different case of the same path is still product source", { 
   const out = hook("hook-gate", JSON.stringify({ tool_input: { file_path: path.join(ROOT.toUpperCase(), "SRC", "MAIN.TS") } }));
   assert.ok(denied(out));
 });
+
+test("start opens a work item with or without a track", () => {
+  for (const args of [["Warn before login"], ["Warn before login", "--track", "fast"]]) {
+    delivery = fs.mkdtempSync(path.join(os.tmpdir(), "glance-delivery-"));
+    const r = spawnSync(process.execPath, [TOOL, "start", ...args], { encoding: "utf8", env: { ...process.env, GLANCE_PIPELINE_DELIVERY: delivery } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const st = JSON.parse(fs.readFileSync(path.join(delivery, "pipeline-state.json"), "utf8"));
+    assert.equal(st.items["WI-001"].title, "Warn before login");
+    assert.equal(st.items["WI-001"].track, args.length > 1 ? "fast" : "standard");
+  }
+});

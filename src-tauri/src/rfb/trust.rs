@@ -101,6 +101,12 @@ struct Store {
     /// server sent) made up.
     offered: HashMap<String, String>,
     file: Option<PathBuf>,
+    /// Logins without server identity the person chose to stop being warned about, per endpoint.
+    /// Kept in their own file so they can never disturb the pins.
+    acks: HashMap<String, HashMap<Login, u64>>,
+    acks_file: Option<PathBuf>,
+    /// The unverified login each endpoint was last seen asking for (see `offered`).
+    offered_login: HashMap<String, Login>,
 }
 
 fn store() -> &'static Mutex<Store> {
@@ -123,17 +129,17 @@ pub fn set_store(path: PathBuf) {
 /// antivirus, permissions): then it mustn't be overwritten, and identities approved now are
 /// remembered only until Glance quits. A damaged file never trusts anything: it's kept aside
 /// and every server is confirmed again.
-fn load(path: &std::path::Path) -> Option<HashMap<String, Pin>> {
+fn load<T: serde::de::DeserializeOwned + Default>(path: &std::path::Path) -> Option<T> {
     match std::fs::read(path) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(pins) => Some(pins),
             Err(e) => {
-                eprintln!("{} is damaged ({e}); kept aside, every server will be confirmed again", path.display());
+                eprintln!("{} is damaged ({e}); kept aside and treated as empty", path.display());
                 let _ = std::fs::rename(path, path.with_extension("json.damaged"));
-                Some(HashMap::new())
+                Some(T::default())
             }
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(HashMap::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(T::default()),
         Err(e) => {
             eprintln!("Couldn't read {} ({e}); approvals won't be saved this time", path.display());
             None
@@ -147,7 +153,14 @@ pub fn pinned(endpoint: &str) -> Option<Kind> {
 }
 
 fn save(s: &Store) -> Result<(), String> {
-    let Some(f) = &s.file else { return Ok(()) };
+    match &s.file {
+        Some(f) => save_map(f, &s.pins),
+        None => Ok(()),
+    }
+}
+
+/// Writes one map to one file: to a temporary file, synced, then renamed over the old one.
+fn save_map<T: Serialize>(f: &std::path::Path, map: &T) -> Result<(), String> {
     if let Some(dir) = f.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -155,7 +168,7 @@ fn save(s: &Store) -> Result<(), String> {
     let write = || -> std::io::Result<()> {
         use std::io::Write;
         let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(serde_json::to_string_pretty(&s.pins).unwrap_or_default().as_bytes())?;
+        file.write_all(serde_json::to_string_pretty(map).unwrap_or_default().as_bytes())?;
         file.sync_all() // on disk before it replaces the old file, so a crash can't leave it empty
     };
     write().map_err(|e| e.to_string())?;
@@ -199,12 +212,172 @@ pub fn pin_for_test(endpoint: &str, kind: Kind, fp: &str) {
 }
 
 /// Forgets a server's identity, so the next connection asks again.
+/// Also forgets a "don't warn me again" for logins without identity, and anything offered.
 pub fn forget(endpoint: &str) -> Result<(), String> {
-    let mut s = store().lock().unwrap();
-    if s.pins.remove(endpoint).is_some() {
-        save(&s)?;
+    forget_in(&mut store().lock().unwrap(), endpoint)
+}
+
+fn forget_in(s: &mut Store, endpoint: &str) -> Result<(), String> {
+    // Everything is forgotten first, so a file that can't be written doesn't leave any of it in
+    // force for this run.
+    s.offered.remove(endpoint);
+    s.offered_login.remove(endpoint);
+    let had_pin = s.pins.remove(endpoint).is_some();
+    let had_ack = s.acks.remove(endpoint).is_some();
+    let pins = if had_pin { save(s) } else { Ok(()) };
+    let acks = match (&s.acks_file, had_ack) {
+        (Some(f), true) => save_map(f, &s.acks),
+        _ => Ok(()),
+    };
+    pins.and(acks)
+}
+
+// ───────── Logins without server identity (Apple's, VNC password) ─────────
+//
+// These logins give no way to check which server answers: Apple's sends the macOS username and
+// password to whoever answers (anonymous Diffie-Hellman), a VNC password response can be cracked
+// offline. Glance warns before sending one to a server that hasn't proved an identity, and sends
+// it only once the person has chosen to (once, or for good on a Tailscale address).
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Login {
+    /// Apple Remote Desktop / macOS Screen Sharing (security type 30).
+    Ard,
+    /// VNC password (security type 2).
+    Vnc,
+}
+
+/// The person's answer to the warning, sent back with the next connection attempt.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Proceed {
+    pub login: Login,
+    #[serde(default)]
+    pub remember: bool,
+}
+
+/// The server wants a login without identity: carried to the app at the start of the error.
+#[derive(Debug, Serialize)]
+pub struct Unverified {
+    pub endpoint: String,
+    pub login: Login,
+    /// Whether "don't warn me again" may be offered: only for Tailscale addresses, where
+    /// Tailscale itself proves which machine answers.
+    pub can_remember: bool,
+}
+
+pub const LOGIN_MARKER: &str = "UNVERIFIED_LOGIN ";
+
+impl fmt::Display for Unverified {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{LOGIN_MARKER}{}", serde_json::to_string(self).unwrap_or_default())
     }
-    Ok(())
+}
+
+impl std::error::Error for Unverified {}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoginDecision {
+    Go,
+    GoAndRemember,
+    Ask,
+}
+
+/// The rule, on its own so it can be tested. An answer only counts for the login Glance itself
+/// offered for this endpoint, and only for that kind.
+pub fn decide_login(acked: bool, login: Login, offered: Option<Login>, p: Option<&Proceed>) -> LoginDecision {
+    match p {
+        _ if acked => LoginDecision::Go,
+        Some(p) if p.login == login && offered == Some(login) => {
+            if p.remember {
+                LoginDecision::GoAndRemember
+            } else {
+                LoginDecision::Go
+            }
+        }
+        _ => LoginDecision::Ask,
+    }
+}
+
+/// Permission to send one login without identity. Only `check_login` makes one, and the
+/// handshake refuses to send such a login without it.
+#[derive(Debug)]
+pub struct LoginGrant {
+    login: Login,
+}
+
+impl LoginGrant {
+    pub fn login(&self) -> Login {
+        self.login
+    }
+}
+
+/// Whether an address is on a tailnet (Tailscale's CGNAT range or its IPv6 prefix).
+pub fn is_tailnet(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 100 && (o[1] & 0xC0) == 64
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_tailnet(v4.into());
+            }
+            let s = v6.segments();
+            s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
+        }
+    }
+}
+
+/// Before sending a login without identity: goes ahead if the person said so for this exact
+/// endpoint and login (or chose not to be warned again), otherwise stops with the question.
+/// `tailnet` is whether the connected address is a Tailscale one: only then can it be remembered.
+pub fn check_login(endpoint: &str, login: Login, p: Option<&Proceed>, tailnet: bool) -> anyhow::Result<LoginGrant> {
+    check_login_in(&mut store().lock().unwrap(), endpoint, login, p, tailnet)
+}
+
+fn check_login_in(s: &mut Store, endpoint: &str, login: Login, p: Option<&Proceed>, tailnet: bool) -> anyhow::Result<LoginGrant> {
+    // A remembered choice holds only while the address is a Tailscale one: the same name can
+    // resolve elsewhere (Tailscale off, a local name answered by anyone on the network).
+    let acked = tailnet && s.acks.get(endpoint).is_some_and(|m| m.contains_key(&login));
+    match decide_login(acked, login, s.offered_login.get(endpoint).copied(), p) {
+        LoginDecision::Ask => {
+            s.offered_login.insert(endpoint.into(), login);
+            Err(Unverified { endpoint: endpoint.into(), login, can_remember: tailnet }.into())
+        }
+        decision => {
+            if !acked {
+                s.offered_login.remove(endpoint); // one answer, one login
+            }
+            if decision == LoginDecision::GoAndRemember && tailnet {
+                let since = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                s.acks.entry(endpoint.into()).or_default().insert(login, since);
+                if let Some(f) = s.acks_file.clone() {
+                    // The person chose; if it can't be written down it lasts until Glance quits.
+                    if let Err(e) = save_map(&f, &s.acks) {
+                        eprintln!("Couldn't save the choice not to be warned again: {e}");
+                    }
+                }
+            }
+            Ok(LoginGrant { login })
+        }
+    }
+}
+
+/// Where "don't warn me again" choices are kept. Same rules as the pins' file.
+pub fn set_ack_store(path: PathBuf) {
+    let loaded = load(&path);
+    let mut s = store().lock().unwrap();
+    if let Some(acks) = loaded {
+        s.acks = acks;
+        s.acks_file = Some(path);
+    }
+}
+
+/// Acknowledges a login directly (tests of code that sends one).
+#[cfg(test)]
+pub fn ack_for_test(endpoint: &str, login: Login) {
+    store().lock().unwrap().acks.entry(endpoint.into()).or_default().insert(login, 0);
 }
 
 #[cfg(test)]
@@ -283,18 +456,161 @@ mod tests {
         let file = dir.join("trusted-servers.json");
 
         // Missing: empty, and usable.
-        assert_eq!(load(&file), Some(HashMap::new()));
+        assert_eq!(load::<HashMap<String, Pin>>(&file), Some(HashMap::new()));
         // Saved, then read back; the temporary file doesn't linger.
-        let s = Store { pins: HashMap::from([("x:1".into(), pin(Kind::Tls, A))]), offered: HashMap::new(), file: Some(file.clone()) };
+        let s = Store { pins: HashMap::from([("x:1".into(), pin(Kind::Tls, A))]), file: Some(file.clone()), ..Default::default() };
         save(&s).unwrap();
-        assert_eq!(load(&file), Some(s.pins.clone()));
+        assert_eq!(load::<HashMap<String, Pin>>(&file), Some(s.pins.clone()));
         assert!(!file.with_extension("json.tmp").exists());
         // Damaged (not even UTF-8): trusts nothing, and is kept aside rather than lost.
         std::fs::write(&file, b"\xff{ not json").unwrap();
-        assert_eq!(load(&file), Some(HashMap::new()));
+        assert_eq!(load::<HashMap<String, Pin>>(&file), Some(HashMap::new()));
         assert!(!file.exists() && file.with_extension("json.damaged").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const ARD: Login = Login::Ard;
+    const VNC: Login = Login::Vnc;
+    fn go(login: Login, remember: bool) -> Proceed {
+        Proceed { login, remember }
+    }
+
+    #[test]
+    fn login_decisions() {
+        use LoginDecision::*;
+        assert_eq!(decide_login(true, ARD, None, None), Go, "acknowledged: no question");
+        assert_eq!(decide_login(false, ARD, None, None), Ask);
+        assert_eq!(decide_login(false, ARD, None, Some(&go(ARD, false))), Ask, "nothing was offered");
+        assert_eq!(decide_login(false, ARD, Some(VNC), Some(&go(ARD, false))), Ask, "something else was offered");
+        assert_eq!(decide_login(false, VNC, Some(ARD), Some(&go(ARD, false))), Ask, "the server switched login");
+        assert_eq!(decide_login(false, ARD, Some(ARD), Some(&go(ARD, false))), Go);
+        assert_eq!(decide_login(false, ARD, Some(ARD), Some(&go(ARD, true))), GoAndRemember);
+    }
+
+    #[test]
+    fn login_approval_counts_only_for_what_glance_offered() {
+        let (a, b) = (endpoint("login-a", 5900), endpoint("login-b", 5900));
+        // An answer with no question, even with "remember", sends nothing and remembers nothing.
+        assert!(check_login(&a, ARD, Some(&go(ARD, true)), true).is_err());
+        assert!(!store().lock().unwrap().acks.contains_key(&a));
+        // Offered Apple's at A: a VNC answer, or an answer at B, doesn't count.
+        assert!(check_login(&a, ARD, Some(&go(VNC, false)), false).is_err());
+        assert!(check_login(&b, ARD, Some(&go(ARD, false)), false).is_err());
+        // The right answer goes once.
+        assert_eq!(check_login(&a, ARD, Some(&go(ARD, false)), false).unwrap().login(), ARD);
+        assert!(check_login(&a, ARD, Some(&go(ARD, false)), false).is_err(), "used up");
+        // A question for another kind replaces the earlier one.
+        assert!(check_login(&a, VNC, None, false).is_err());
+        assert!(check_login(&a, ARD, Some(&go(ARD, false)), false).is_err());
+    }
+
+    #[test]
+    fn remembering_only_on_tailscale_addresses() {
+        let (lan, ts) = (endpoint("mac.local", 5900), endpoint("mac.tailnet", 5900));
+        assert!(check_login(&lan, ARD, None, false).is_err());
+        check_login(&lan, ARD, Some(&go(ARD, true)), false).unwrap();
+        assert!(check_login(&lan, ARD, None, false).is_err(), "not remembered off the tailnet");
+
+        let err = check_login(&ts, ARD, None, true).unwrap_err().to_string();
+        let json: serde_json::Value = serde_json::from_str(&err[LOGIN_MARKER.len()..]).unwrap();
+        assert_eq!(json["can_remember"], true);
+        check_login(&ts, ARD, Some(&go(ARD, true)), true).unwrap();
+        check_login(&ts, ARD, None, true).expect("remembered");
+        // The same name off the tailnet (Tailscale off, answered by something on the network): asks.
+        let err = check_login(&ts, ARD, None, false).unwrap_err().to_string();
+        assert!(err.contains("\"can_remember\":false"), "{err}");
+        assert!(check_login(&ts, VNC, None, true).is_err(), "only for that login");
+        forget(&ts).unwrap();
+        assert!(check_login(&ts, ARD, None, true).is_err(), "forgotten");
+    }
+
+    #[test]
+    fn login_error_format() {
+        let err = check_login(&endpoint("Fmt.Example", 5901), VNC, None, false).unwrap_err().to_string();
+        assert!(err.starts_with(LOGIN_MARKER));
+        let json: serde_json::Value = serde_json::from_str(&err[LOGIN_MARKER.len()..]).unwrap();
+        let keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["can_remember", "endpoint", "login"]);
+        assert_eq!(json["endpoint"], "fmt.example:5901");
+        assert_eq!(json["login"], "vnc");
+    }
+
+    #[test]
+    fn forget_clears_identity_and_acknowledgement() {
+        let ep = endpoint("forget-all", 5900);
+        pin_for_test(&ep, Kind::Tls, A);
+        ack_for_test(&ep, VNC);
+        assert!(check_login(&ep, ARD, None, true).is_err()); // leaves an offer
+        forget(&ep).unwrap();
+        let s = store().lock().unwrap();
+        assert!(!s.pins.contains_key(&ep) && !s.acks.contains_key(&ep) && !s.offered_login.contains_key(&ep));
+        drop(s);
+
+        // When the pin file can't be written, forget reports it, but nothing stays in force.
+        let dir = std::env::temp_dir().join(format!("glance-forget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Store { file: Some(dir.clone()), ..Default::default() }; // a folder, not a file
+        s.pins.insert(ep.clone(), pin(Kind::Tls, A));
+        s.acks.entry(ep.clone()).or_default().insert(VNC, 0);
+        assert!(check_login_in(&mut s, &ep, ARD, None, true).is_err());
+        assert!(forget_in(&mut s, &ep).is_err());
+        assert!(!s.pins.contains_key(&ep) && !s.acks.contains_key(&ep) && !s.offered_login.contains_key(&ep));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acknowledging_never_touches_the_pin_file() {
+        let dir = std::env::temp_dir().join(format!("glance-acks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pins_file, acks_file) = (dir.join("trusted-servers.json"), dir.join("unverified-logins.json"));
+        let s = Store {
+            pins: HashMap::from([("x:1".into(), pin(Kind::Tls, A))]),
+            file: Some(pins_file.clone()),
+            acks: HashMap::from([("y:1".into(), HashMap::from([(ARD, 5)]))]),
+            acks_file: Some(acks_file.clone()),
+            ..Default::default()
+        };
+        save(&s).unwrap();
+        let before = std::fs::read(&pins_file).unwrap();
+        save_map(&acks_file, &s.acks).unwrap();
+        assert_eq!(std::fs::read(&pins_file).unwrap(), before);
+
+        // Through the real paths: remembering and forgetting a login never rewrites the pins.
+        let mut s = s;
+        let ep = "z:1";
+        assert!(check_login_in(&mut s, ep, ARD, None, true).is_err());
+        check_login_in(&mut s, ep, ARD, Some(&go(ARD, true)), true).unwrap();
+        assert!(load::<HashMap<String, HashMap<Login, u64>>>(&acks_file).unwrap().contains_key(ep), "saved");
+        forget_in(&mut s, ep).unwrap();
+        assert!(!load::<HashMap<String, HashMap<Login, u64>>>(&acks_file).unwrap().contains_key(ep), "forgotten");
+        assert_eq!(std::fs::read(&pins_file).unwrap(), before);
+        // Each file reads back as its own shape; the pin file is still a plain map of pins.
+        assert_eq!(load::<HashMap<String, Pin>>(&pins_file), Some(s.pins.clone()));
+        assert_eq!(load::<HashMap<String, HashMap<Login, u64>>>(&acks_file), Some(s.acks.clone()));
+        // A damaged acknowledgement file acknowledges nothing.
+        std::fs::write(&acks_file, b"{ nope").unwrap();
+        assert_eq!(load::<HashMap<String, HashMap<Login, u64>>>(&acks_file), Some(HashMap::new()));
+
+        // An acknowledgement file that can't be written (a folder in its place) doesn't stop a
+        // pin from being saved, nor the connection the person chose.
+        s.acks_file = Some(dir.clone());
+        assert!(check_login_in(&mut s, "w:1", VNC, None, true).is_err());
+        check_login_in(&mut s, "w:1", VNC, Some(&go(VNC, true)), true).unwrap();
+        s.pins.insert("new:1".into(), pin(Kind::Rsa, B));
+        save(&s).unwrap();
+        assert!(load::<HashMap<String, Pin>>(&pins_file).unwrap().contains_key("new:1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tailnet_addresses() {
+        for ip in ["100.64.0.1", "100.101.102.103", "100.127.255.255", "fd7a:115c:a1e0::1", "::ffff:100.100.1.1"] {
+            assert!(is_tailnet(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["100.63.255.255", "100.128.0.1", "192.168.1.10", "10.0.0.1", "fd7a:115c:a1e1::1", "::1"] {
+            assert!(!is_tailnet(ip.parse().unwrap()), "{ip}");
+        }
     }
 
     #[test]

@@ -350,6 +350,7 @@ pub fn run() {
             if let Ok(dir) = app.path().app_data_dir() {
                 wake::set_store(dir.join("wake-macs.json"));
                 rfb::trust::set_store(dir.join("trusted-servers.json"));
+                rfb::trust::set_ack_store(dir.join("unverified-logins.json"));
             }
             #[cfg(desktop)]
             background::setup(app.handle());
