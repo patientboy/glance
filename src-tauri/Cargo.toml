@@ -21,6 +21,8 @@ tokio = { version = "1", features = ["net", "io-util", "sync", "time", "process"
 anyhow = "1"
 flate2 = "1"
 jpeg-decoder = "0.3"
+# Sharing: JPEG for photo-like areas in Tight updates.
+jpeg-encoder = "0.6"
 num-bigint = "0.4"
 rand = "0.8"
 aes = "0.8"

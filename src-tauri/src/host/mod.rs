@@ -13,6 +13,7 @@ pub mod fb;
 pub mod keys;
 pub mod pixel;
 pub mod server;
+pub mod tight;
 #[cfg(windows)]
 pub mod win;
 

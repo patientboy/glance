@@ -150,6 +150,31 @@ impl Rig {
         self.seen = evs.len();
     }
 
+    /// Waits until the client's pixels are within `mean` (average per channel) of the screen's.
+    async fn until_close(&mut self, screen: &Screen, mean: f64) {
+        let mut last = f64::MAX;
+        for _ in 0..200 {
+            self.pump();
+            let (w, h) = screen.size();
+            let want = screen_pixels(screen);
+            if (self.canvas.w, self.canvas.h) == (w as usize, h as usize) {
+                let err: u64 = self
+                    .canvas
+                    .px
+                    .iter()
+                    .zip(&want)
+                    .map(|(a, b)| (0..3).map(|s| ((a >> (s * 8)) & 255).abs_diff((b >> (s * 8)) & 255) as u64).sum::<u64>())
+                    .sum();
+                last = err as f64 / (want.len() * 3) as f64;
+                if last <= mean {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("client never came close: mean error {last}");
+    }
+
     /// Waits until the client shows exactly what the screen has.
     async fn until_matches(&mut self, screen: &Screen) {
         for _ in 0..200 {
@@ -199,12 +224,17 @@ async fn full_frame_then_incremental_zrle() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn balanced_quality_falls_back_to_zrle() {
-    // The client prefers Tight here; until the server speaks it, ZRLE must be used.
-    let screen = Screen::new(90, 64);
+async fn balanced_quality_uses_tight_and_jpeg() {
+    // The client prefers Tight with JPEG quality 8: the noisy area comes back lossy, so
+    // compare closely rather than exactly.
+    let screen = Screen::new(256, 128);
     fill_screen(&screen, 7);
     let mut rig = Rig::connect(screen.clone(), None, "", Quality::Balanced).await.unwrap();
-    rig.until_matches(&screen).await;
+    rig.until_close(&screen, 12.0).await;
+
+    // Smooth quality: stronger JPEG, still recognisable.
+    let mut rig = Rig::connect(screen.clone(), None, "", Quality::Smooth).await.unwrap();
+    rig.until_close(&screen, 20.0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
