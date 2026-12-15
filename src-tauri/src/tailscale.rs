@@ -44,7 +44,7 @@ pub async fn peers() -> Result<Vec<Peer>, String> {
     let out = cmd
         .output()
         .await
-        .map_err(|e| format!("Couldn't run Tailscale ({e}). Is it installed?"))?;
+        .map_err(|e| format!("Tailscale isn't installed on this computer ({e})."))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if err.is_empty() { "Tailscale isn't running.".into() } else { err });

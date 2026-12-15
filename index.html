@@ -43,7 +43,94 @@
           <button class="btn primary" type="submit">Connect</button>
         </form>
       </main>
+
+      <footer class="home-foot">
+        <span>Built for <a href="https://tailscale.com" data-ext>Tailscale</a></span>
+        <span class="sep">·</span>
+        <button type="button" class="link" data-guide>Tailscale setup guide</button>
+        <span class="sep">·</span>
+        <a href="https://github.com/patientboy/glance" data-ext>Source on GitHub</a>
+      </footer>
     </section>
+
+    <!-- Tailscale setup guide -->
+    <dialog id="guide">
+      <div class="dlg-head">
+        <div class="dlg-icon">
+          <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.2" /><circle cx="19" cy="5" r="2.2" /><circle cx="19" cy="19" r="2.2" /><path d="M7 11l10-5M7 13l10 5" /></svg>
+        </div>
+        <div>
+          <h3>Using Glance with Tailscale</h3>
+          <div class="muted">Your own private network, then your screens on it</div>
+        </div>
+        <button type="button" class="icon-btn guide-close" id="guide-close" title="Close">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+
+      <div class="guide-body">
+        <p>
+          <a href="https://tailscale.com" data-ext>Tailscale</a> joins your devices into one private,
+          encrypted network called a <b>tailnet</b>. It works like a personal VPC, with no server to run and no
+          router ports to open. Every device gets a stable <span class="mono">100.x.y.z</span> address and a
+          name. Glance reads that list and shows which machines have a VNC server you can connect to.
+        </p>
+
+        <h4><span class="step">1</span>Create your tailnet</h4>
+        <ol>
+          <li>Go to <a href="https://tailscale.com" data-ext>tailscale.com</a> → <b>Get started</b>. It's free for personal use.</li>
+          <li>Sign in with Google, Microsoft, GitHub, Apple or another account. Your tailnet is created on first sign-in.</li>
+          <li>In the <a href="https://login.tailscale.com/admin/dns" data-ext>admin console → DNS</a>, check that <b>MagicDNS</b> is on, so you can use names instead of IPs.</li>
+        </ol>
+
+        <h4><span class="step">2</span>Add your devices</h4>
+        <p>
+          Install Tailscale on this device <i>and</i> on every machine you want to control, all signed in to the same
+          account. Get it from <a href="https://tailscale.com/download" data-ext>tailscale.com/download</a>, the App
+          Store or Google Play. On Linux: <span class="mono">curl -fsSL https://tailscale.com/install.sh | sh</span>
+          then <span class="mono">sudo tailscale up</span>.
+        </p>
+
+        <h4><span class="step">3</span>Turn on a VNC server</h4>
+        <ul>
+          <li><b>macOS:</b> System Settings → General → Sharing → <b>Screen Sharing</b>. Log in with your Mac's short username and password.</li>
+          <li><b>Linux:</b> GNOME Remote Desktop (VNC), KDE Krfb, x11vnc or TigerVNC, with a VNC password.</li>
+          <li><b>Windows:</b> TightVNC, UltraVNC or RealVNC Server, with a VNC password.</li>
+        </ul>
+
+        <h4><span class="step">4</span>Connect</h4>
+        <p class="guide-desktop">
+          Open Glance with Tailscale running. Machines with a reachable VNC server get a green <b>Screen Sharing</b>
+          badge. Click one and log in. For another port, type <span class="mono">name:5901</span> under
+          <b>Connect to an address</b>.
+        </p>
+        <p class="guide-mobile">
+          Turn on the Tailscale app's VPN, then add a machine by its MagicDNS name or
+          <span class="mono">100.x.y.z</span> address (tap it in the Tailscale app to copy). It stays under
+          <b>Saved machines</b> after that.
+        </p>
+
+        <h4>Keep machines reachable</h4>
+        <ul>
+          <li>For always-on machines, choose <b>Disable key expiry</b> in the <a href="https://login.tailscale.com/admin/machines" data-ext>admin console</a>. Otherwise devices sign in again every 180 days.</li>
+          <li>Stop them sleeping, and set Tailscale to launch at login.</li>
+          <li>Never forward port 5900 on your router. Tailscale makes that unnecessary.</li>
+        </ul>
+
+        <h4>Not working?</h4>
+        <ul>
+          <li><b>Offline:</b> the machine is asleep or logged out of Tailscale.</li>
+          <li><b>Online, no badge:</b> the VNC server is off, it's on another port, or an access rule blocks it.</li>
+          <li><b>Slow:</b> pick <b>Smooth</b> quality. <span class="mono">tailscale ping name</span> shows whether the link is direct or relayed.</li>
+        </ul>
+
+        <p class="guide-more">
+          <a href="https://github.com/patientboy/glance/blob/main/docs/tailscale.md" data-ext>Full guide</a>
+          (access controls, sleep settings, troubleshooting) ·
+          <a href="https://tailscale.com/kb" data-ext>Tailscale docs</a>
+        </p>
+      </div>
+    </dialog>
 
     <!-- Login -->
     <dialog id="login">

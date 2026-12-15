@@ -1,5 +1,6 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { keysymFor } from "./keys";
 import { initTouch } from "./touch";
 import { initSoftKeyboard } from "./softkbd";
@@ -129,6 +130,11 @@ async function loadPeers() {
     status.textContent = "";
     const empty = $("peers-empty");
     empty.textContent = String(e);
+    empty.append(document.createElement("br"));
+    const help = el("button", "link", "New to Tailscale? Open the setup guide");
+    help.setAttribute("type", "button");
+    help.dataset.guide = "";
+    empty.append(help);
     empty.classList.remove("hidden");
   } finally {
     $("refresh").classList.remove("spinning");
@@ -729,6 +735,28 @@ $("manual-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const t = parseAddress($<HTMLInputElement>("manual-host").value);
   if (t) openLogin(t);
+});
+
+// ───────── Links & Tailscale guide ─────────
+
+// External links open in the system browser, never inside the app window.
+document.addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  const a = t.closest<HTMLAnchorElement>("a[data-ext]");
+  if (a) {
+    e.preventDefault();
+    openUrl(a.href).catch(() => window.open(a.href, "_blank"));
+    return;
+  }
+  if (t.closest("[data-guide]")) {
+    $<HTMLDialogElement>("guide").showModal();
+  }
+});
+const guide = $<HTMLDialogElement>("guide");
+$("guide-close").addEventListener("click", () => guide.close());
+// Click on the backdrop closes it.
+guide.addEventListener("click", (e) => {
+  if (e.target === guide) guide.close();
 });
 
 async function boot() {

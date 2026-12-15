@@ -49,6 +49,11 @@ repo's **Actions** tab and download from **Artifacts** (you need to be signed in
 
 ## Getting started
 
+New to Tailscale? The **[Tailscale setup guide](docs/tailscale.md)** walks through creating
+your private network (tailnet), adding devices, keeping machines reachable, access controls
+and troubleshooting. The same guide is built into the app: **Tailscale setup guide** in the
+footer.
+
 1. Install [Tailscale](https://tailscale.com) on this device and on the machine you want to
    reach, signed in to the same tailnet.
 2. Turn on a VNC server on the remote machine:
