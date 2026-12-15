@@ -1,5 +1,6 @@
 #[cfg(desktop)]
 mod background;
+mod host;
 mod mac_sharing;
 mod rfb;
 mod tailscale;

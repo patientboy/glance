@@ -1,9 +1,9 @@
 ﻿//! RFB (VNC) client session: handshake, auth, and the update loop.
 
-mod auth;
-mod batch;
-mod decode;
-mod io;
+pub(crate) mod auth;
+pub(crate) mod batch;
+pub(crate) mod decode;
+pub(crate) mod io;
 mod secure;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

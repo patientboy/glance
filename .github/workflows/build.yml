@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # Pull requests build and test everything too (nothing is published).
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -56,6 +59,13 @@ jobs:
           if ls $B/*-setup.exe.sig >/dev/null 2>&1; then
             cp "$(ls $B/*-setup.exe.sig | head -1)" out/Glance-windows-x64-setup.exe.sig
           fi
+
+      # Unit and loopback tests (the sharing server against Glance's own client). Same profile
+      # and features as the build above, so its compiled dependencies are reused.
+      - name: Test
+        shell: bash
+        working-directory: src-tauri
+        run: cargo test --release --lib --features tauri/custom-protocol
 
       - uses: actions/upload-artifact@v4
         with:
