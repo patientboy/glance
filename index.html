@@ -37,6 +37,11 @@
         </div>
       </header>
 
+      <div id="share-banner" class="update-banner share-banner hidden">
+        <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+        <span id="share-text"></span>
+        <button type="button" class="btn small" id="share-stop">Disconnect</button>
+      </div>
       <div id="update-banner" class="update-banner hidden">
         <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
         <span id="update-text"></span>
@@ -127,6 +132,25 @@
       </form>
     </dialog>
 
+    <!-- Someone wants to view this screen -->
+    <dialog id="share-ask">
+      <div class="dlg-head">
+        <div class="dlg-icon">
+          <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+        </div>
+        <div>
+          <h3>Someone wants to view this screen</h3>
+          <div class="muted">They'll be able to see and control this computer</div>
+        </div>
+      </div>
+      <p id="share-ask-text"></p>
+      <div class="dlg-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="share-deny">Deny</button>
+        <button type="button" class="btn primary" id="share-allow">Allow</button>
+      </div>
+    </dialog>
+
     <!-- Keyboard shortcuts -->
     <dialog id="shortcuts">
       <div class="dlg-head">
@@ -165,6 +189,24 @@
           <button type="button" data-theme="system">System</button>
           <button type="button" data-theme="light">Light</button>
           <button type="button" data-theme="dark">Dark</button>
+        </div>
+      </div>
+
+      <div class="field hidden" id="share-field">
+        <span>Share this computer</span>
+        <label class="check"><input id="share-on" type="checkbox" /><span>Let my devices on Tailscale see and control this computer</span></label>
+        <div class="hint" id="share-status"></div>
+        <div id="share-more" class="share-more hidden">
+          <div class="segmented two" id="share-who">
+            <button type="button" data-who="mine">My devices only</button>
+            <button type="button" data-who="others">Ask me about others</button>
+          </div>
+          <div class="segmented hidden" id="share-monitor"></div>
+          <label class="check"><input id="share-viewonly" type="checkbox" /><span>View only: viewers can't use the mouse or keyboard</span></label>
+          <div class="upd-row">
+            <input id="share-pass" type="password" autocomplete="new-password" placeholder="Password for other VNC viewers (optional)" />
+            <button type="button" class="btn" id="share-pass-save">Save</button>
+          </div>
         </div>
       </div>
 

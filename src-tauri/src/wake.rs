@@ -239,7 +239,7 @@ pub async fn wake_via(relay: &str, ip: Option<&str>, mac: Option<&str>) -> WakeR
     }
 }
 
-fn from_tailnet(ip: IpAddr) -> bool {
+pub(crate) fn from_tailnet(ip: IpAddr) -> bool {
     match ip {
         // 100.64.0.0/10 (Tailscale's CGNAT range)
         IpAddr::V4(v4) => v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64,

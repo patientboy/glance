@@ -162,3 +162,73 @@ pub async fn lan_addresses() -> Vec<(String, Vec<std::net::Ipv4Addr>)> {
         })
         .collect()
 }
+
+/// Who is behind a tailnet address, from `tailscale whois`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Identity {
+    /// The Tailscale user's ID (absent for tagged devices).
+    pub user_id: Option<i64>,
+    pub login: String,
+    pub device: String,
+    /// Tagged devices belong to the tailnet, not to a person.
+    pub tagged: bool,
+}
+
+pub async fn whois(ip: std::net::IpAddr) -> Result<Identity, String> {
+    let out = tailscale(&["whois", "--json", &ip.to_string()]).await?;
+    let v: Value = serde_json::from_str(&out).map_err(|e| format!("Unexpected Tailscale output: {e}"))?;
+    parse_whois(&v).ok_or_else(|| "Tailscale doesn't know that address".to_string())
+}
+
+fn parse_whois(v: &Value) -> Option<Identity> {
+    let node = v.get("Node")?;
+    let tagged = node["Tags"].as_array().is_some_and(|t| !t.is_empty());
+    let device = node["ComputedName"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| node["Hostinfo"]["Hostname"].as_str())
+        .map(str::to_string)
+        .or_else(|| node["Name"].as_str().map(|n| n.split('.').next().unwrap_or(n).to_string()))
+        .unwrap_or_default();
+    Some(Identity {
+        user_id: if tagged { None } else { node["User"].as_i64() },
+        login: v["UserProfile"]["LoginName"].as_str().unwrap_or_default().to_string(),
+        device,
+        tagged,
+    })
+}
+
+/// This computer's Tailscale user ID and login name.
+pub async fn self_user() -> Result<(i64, String), String> {
+    let out = tailscale(&["status", "--json"]).await?;
+    let v: Value = serde_json::from_str(&out).map_err(|e| format!("Unexpected Tailscale output: {e}"))?;
+    let id = v["Self"]["UserID"].as_i64().ok_or("Tailscale didn't report this computer's user")?;
+    let login = v["User"][id.to_string()]["LoginName"].as_str().unwrap_or_default().to_string();
+    Ok((id, login))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whois_person_and_tagged() {
+        let v: Value = serde_json::from_str(
+            r#"{"Node":{"ID":1,"Name":"alice-laptop.tail1234.ts.net.","User":42,"ComputedName":"alice-laptop","Hostinfo":{"Hostname":"Alices-MacBook"}},
+                "UserProfile":{"ID":42,"LoginName":"alice@example.com","DisplayName":"Alice"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_whois(&v),
+            Some(Identity { user_id: Some(42), login: "alice@example.com".into(), device: "alice-laptop".into(), tagged: false })
+        );
+        let v: Value = serde_json::from_str(
+            r#"{"Node":{"Name":"server.tail1234.ts.net.","User":99,"Tags":["tag:server"]},"UserProfile":{"LoginName":"tagged-devices"}}"#,
+        )
+        .unwrap();
+        let id = parse_whois(&v).unwrap();
+        assert!(id.tagged);
+        assert_eq!(id.user_id, None);
+        assert_eq!(id.device, "server");
+    }
+}
