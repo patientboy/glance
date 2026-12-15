@@ -11,12 +11,46 @@
   --accent-2: #4b5bd6;
   --ok: #3ecf8e;
   --err: #ff7a7a;
+  --field: #0c0e13;
+  --tint: rgba(255, 255, 255, 0.06);
+  --tint-strong: rgba(255, 255, 255, 0.1);
+  --offline: #555b6b;
+  --float: rgba(21, 24, 33, 0.88);
+  --float-solid: rgba(21, 24, 33, 0.96);
+  --body: #c4c9d6;
+  --faint: #5d6478;
+  --shadow-color: rgba(0, 0, 0, 0.55);
   --radius: 12px;
   color-scheme: dark;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-size: 14px;
   color: var(--text);
   background: var(--bg);
+}
+
+:root[data-theme="light"] {
+  --bg: #f4f5f8;
+  --panel: #ffffff;
+  --card: #ffffff;
+  --card-hover: #f0f2f7;
+  --border: rgba(15, 20, 40, 0.09);
+  --border-strong: rgba(15, 20, 40, 0.16);
+  --text: #161a23;
+  --muted: #5f6678;
+  --accent: #4b63e6;
+  --accent-2: #3a4fd0;
+  --ok: #1f9d68;
+  --err: #d64545;
+  --field: #f3f4f8;
+  --tint: rgba(15, 20, 40, 0.05);
+  --tint-strong: rgba(15, 20, 40, 0.09);
+  --offline: #b4b9c6;
+  --float: rgba(255, 255, 255, 0.9);
+  --float-solid: rgba(255, 255, 255, 0.97);
+  --body: #3a4152;
+  --faint: #a3a9b8;
+  --shadow-color: rgba(20, 25, 45, 0.18);
+  color-scheme: light;
 }
 
 * {
@@ -115,7 +149,7 @@ input:not([type="checkbox"]) {
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
-  background: #0c0e13;
+  background: var(--field);
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -230,7 +264,7 @@ input:not([type="checkbox"]):focus {
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--tint);
   color: var(--muted);
 }
 .card-icon.mac {
@@ -267,7 +301,7 @@ input:not([type="checkbox"]):focus {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #555b6b;
+  background: var(--offline);
 }
 .dot.on {
   background: var(--ok);
@@ -293,7 +327,7 @@ input:not([type="checkbox"]):focus {
   opacity: 1;
 }
 .card-remove:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--tint-strong);
   color: var(--text);
 }
 #saved-section {
@@ -304,7 +338,7 @@ input:not([type="checkbox"]):focus {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--tint);
   color: var(--muted);
 }
 .tag.ok {
@@ -341,7 +375,7 @@ dialog {
   border: 1px solid var(--border-strong);
   background: var(--panel);
   color: var(--text);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 24px 80px var(--shadow-color);
 }
 dialog[open] {
   animation: pop 0.16s ease-out;
@@ -391,7 +425,7 @@ dialog::backdrop {
   grid-template-columns: repeat(3, 1fr);
   padding: 3px;
   border-radius: 9px;
-  background: #0c0e13;
+  background: var(--field);
   border: 1px solid var(--border-strong);
 }
 .segmented button {
@@ -473,10 +507,10 @@ dialog::backdrop {
   gap: 4px;
   padding: 5px;
   border-radius: 12px;
-  background: rgba(21, 24, 33, 0.88);
+  background: var(--float);
   border: 1px solid var(--border-strong);
   backdrop-filter: blur(16px);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 10px 40px var(--shadow-color);
   transform: translate(-50%, -70px);
   opacity: 0;
   transition: transform 0.22s ease, opacity 0.22s ease;
@@ -502,7 +536,7 @@ dialog::backdrop {
   white-space: nowrap;
 }
 .tb-btn:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--tint);
   color: var(--text);
 }
 .tb-btn.toggle.on {
@@ -570,7 +604,7 @@ dialog::backdrop {
   gap: 4px;
   padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
   overflow-x: auto;
-  background: rgba(21, 24, 33, 0.96);
+  background: var(--float-solid);
   border-top: 1px solid var(--border-strong);
   z-index: 15;
 }
@@ -660,7 +694,7 @@ dialog {
   height: 28px;
   margin: 0 auto 14px;
   border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, 0.12);
+  border: 3px solid var(--tint-strong);
   border-top-color: var(--accent);
   animation: spin 0.8s linear infinite;
 }
@@ -699,7 +733,7 @@ dialog {
 .home-foot .sep {
   font-size: 16px;
   line-height: 1;
-  color: #5d6478;
+  color: var(--faint);
 }
 a,
 button.link {
@@ -737,11 +771,11 @@ dialog#guide[open] {
   padding: 20px 20px 16px 24px;
   border-bottom: 1px solid var(--border);
 }
-#guide .guide-close {
+.dlg-close {
   margin-left: auto;
   align-self: flex-start;
 }
-#guide .guide-close svg {
+.dlg-close svg {
   width: 18px;
   height: 18px;
 }
@@ -773,7 +807,7 @@ dialog#guide[open] {
 .guide-body ul,
 .guide-body ol {
   margin: 6px 0;
-  color: #c4c9d6;
+  color: var(--body);
 }
 .guide-body ul,
 .guide-body ol {
@@ -789,7 +823,7 @@ dialog#guide[open] {
 .guide-body .mono {
   padding: 1px 5px;
   border-radius: 5px;
-  background: #0c0e13;
+  background: var(--field);
   border: 1px solid var(--border);
   white-space: nowrap;
 }
@@ -830,4 +864,121 @@ dialog#guide[open] {
 .mobile .home-foot {
   padding-left: 16px;
   padding-right: 16px;
+}
+
+/* ───────── Settings & updates ───────── */
+
+.btn.small {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.icon-btn.small {
+  width: 30px;
+  height: 30px;
+}
+
+dialog#settings {
+  width: 460px;
+}
+#settings .dlg-head {
+  align-items: flex-start;
+}
+.segmented.two {
+  grid-template-columns: repeat(2, 1fr);
+}
+.hint {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.upd-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 18px;
+}
+.upd-status {
+  font-size: 13px;
+  color: var(--muted);
+  user-select: text;
+}
+.upd-status.ok {
+  color: var(--ok);
+}
+.upd-status.new {
+  color: var(--accent);
+}
+.upd-status.err {
+  color: var(--err);
+}
+.settings-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.settings-links .sep {
+  font-size: 16px;
+  line-height: 1;
+  color: var(--faint);
+}
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 8px 28px;
+  background: rgba(109, 139, 255, 0.12);
+  border-bottom: 1px solid rgba(109, 139, 255, 0.28);
+  font-size: 13px;
+}
+.update-banner > svg {
+  color: var(--accent);
+  flex: none;
+}
+.update-banner #update-text {
+  flex: 1;
+  font-weight: 550;
+}
+.mobile .update-banner {
+  flex-wrap: wrap;
+  padding-left: 16px;
+}
+
+#updating {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(5, 6, 10, 0.72);
+  backdrop-filter: blur(6px);
+}
+#updating.hidden {
+  display: none;
+}
+.progress {
+  height: 6px;
+  margin: 14px 0 12px;
+  border-radius: 3px;
+  background: var(--tint-strong);
+  overflow: hidden;
+}
+.progress > div {
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s;
+}
+:root[data-theme="light"] .segmented button.active {
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(20, 25, 45, 0.18);
+}
+:root[data-theme="light"] dialog::backdrop,
+:root[data-theme="light"] #updating {
+  background: rgba(30, 35, 50, 0.35);
 }

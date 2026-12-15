@@ -21,8 +21,8 @@ starts from your tailnet instead.
 - **Any VNC server on your tailnet.** Works with any standard RFB/VNC server on any OS.
   - **macOS Screen Sharing:** log in with your macOS username and password (Apple Remote
     Desktop auth, RFB security type 30).
-  - **TigerVNC, TightVNC, RealVNC, x11vnc, UltraVNC, etc.:** a classic VNC password or no
-    password.
+  - **TightVNC, UltraVNC, x11vnc, TigerVNC, GNOME, KDE, droidVNC-NG, etc.:** a classic VNC
+    password, or no password.
 - **Saved machines.** Anything you've connected to by Tailscale IP or MagicDNS name stays
   one tap away. That's also how the phone versions work, where discovery isn't possible.
 - **Fast decoding in Rust:** Tight (with JPEG), ZRLE, Hextile, CopyRect and Raw. The remote
@@ -34,34 +34,41 @@ starts from your tailnet instead.
 - **Keyboard mapping for Windows → Mac.** Optionally, left Ctrl acts as ⌘ Command, so
   Ctrl+C/V/Z/Tab behave the way your hands expect.
 - **Touch controls** on phones and tablets (see below).
+- **Light, dark or system theme**, including the window's title bar.
+- **Updates in the app** on Windows and macOS: automatic, ask first, or off, plus *Check
+  now*. Phones get a notice with a download link.
 
 ## Downloads
 
-Every push to `main` builds all platforms in GitHub Actions. Open the latest run under the
-repo's **Actions** tab and download from **Artifacts** (you need to be signed in to GitHub).
+Get the latest version from **[Releases](https://github.com/patientboy/glance/releases/latest)**:
 
 | Platform | File | Install |
 | --- | --- | --- |
-| Windows | `npm run tauri build` locally → NSIS installer | Run the installer |
-| macOS (Apple Silicon + Intel) | `Glance-macOS` → `.dmg` | Drag to Applications. The app isn't notarized, so the first launch is **right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*). |
-| Android | `Glance-Android` → `Glance-android.apk` | Copy to the phone and open it (allow "install unknown apps"). Each CI build uses a fresh signing key, so uninstall the old version before installing a new one. |
-| iPhone / iPad | `Glance-iOS-unsigned` → `.ipa` | Unsigned: install with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your Apple ID. With a free Apple ID the install lasts 7 days. |
+| Windows 10/11 | [`Glance-windows-x64-setup.exe`](https://github.com/patientboy/glance/releases/latest/download/Glance-windows-x64-setup.exe) | Run the installer. Windows SmartScreen may warn because the app isn't code-signed: **More info → Run anyway**. |
+| macOS 11+ (Apple Silicon + Intel) | [`Glance-macos-universal.dmg`](https://github.com/patientboy/glance/releases/latest/download/Glance-macos-universal.dmg) | Drag to Applications. The app isn't notarized, so the first launch is **right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*). |
+| Android | [`Glance-android.apk`](https://github.com/patientboy/glance/releases/latest/download/Glance-android.apk) | Open it on the phone (allow "install unknown apps"). Each release is signed with a new key for now, so uninstall the old version first. |
+| iPhone / iPad | [`Glance-ios-unsigned.ipa`](https://github.com/patientboy/glance/releases/latest/download/Glance-ios-unsigned.ipa) | Unsigned: install with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your Apple ID. With a free Apple ID the install lasts 7 days. |
+
+Windows and macOS update themselves after that. See **Settings (gear icon) → Updates**.
 
 ## Getting started
 
-New to Tailscale? The **[Tailscale setup guide](docs/tailscale.md)** walks through creating
-your private network (tailnet), adding devices, keeping machines reachable, access controls
-and troubleshooting. The same guide is built into the app: **Tailscale setup guide** in the
-footer.
+Two guides cover the setup in detail:
+
+- **[Tailscale setup guide](docs/tailscale.md)**: creating your private network (tailnet),
+  adding devices, keeping machines reachable, access controls and troubleshooting. It's also
+  built into the app: **Tailscale setup guide** in the footer.
+- **[Screen sharing setup](docs/screen-sharing.md)**: turning on a VNC server on macOS,
+  Windows, Linux (GNOME, KDE, X11, Wayland), Raspberry Pi and Android.
 
 1. Install [Tailscale](https://tailscale.com) on this device and on the machine you want to
    reach, signed in to the same tailnet.
 2. Turn on a VNC server on the remote machine:
    - **macOS:** System Settings → General → Sharing → **Screen Sharing**. Log in with your
      macOS short username and password.
-   - **Linux:** e.g. TigerVNC (`vncserver`), x11vnc, or your desktop's built-in remote
-     desktop with VNC enabled.
-   - **Windows:** a VNC server such as TightVNC, UltraVNC or RealVNC Server.
+   - **Windows:** install TightVNC or UltraVNC and set a VNC password.
+   - **Linux:** GNOME Remote Desktop (VNC), KDE Krfb, x11vnc or TigerVNC.
+   - **Android:** droidVNC-NG. (iPhones and iPads can't be controlled.)
 3. Open Glance. The machine shows up with a green **Screen Sharing** badge when its VNC port
    (5900) is reachable. Click it and log in.
 
@@ -79,6 +86,23 @@ Touch works like a trackpad:
 
 The keyboard button opens the on-screen keyboard plus a bar with Esc, Tab, arrows and sticky
 ⌘ ⌥ ⌃ ⇧.
+
+## Releasing
+
+Pushing to `main` builds every platform as Actions artifacts. To publish a release that
+installed copies update to:
+
+1. Bump the version in `src-tauri/tauri.conf.json` (CI also takes it from the tag).
+2. `git tag v0.3.0 && git push origin v0.3.0`
+
+The workflow builds Windows, macOS, Android and iOS and signs the desktop updates. It then
+creates the GitHub Release with `latest.json`, which is what the in-app updater reads.
+
+Signing needs two repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key
+made by `npx tauri signer generate`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The matching
+public key is in `tauri.conf.json` → `plugins.updater.pubkey`. **Keep a backup of the
+private key**: if it's lost, installed copies can't verify new updates and have to be
+reinstalled by hand.
 
 ## Develop
 

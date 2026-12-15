@@ -20,7 +20,20 @@
         <button id="refresh" class="icon-btn" title="Refresh">
           <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg>
         </button>
+        <button class="icon-btn" title="Settings" data-settings>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+        </button>
       </header>
+
+      <div id="update-banner" class="update-banner hidden">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
+        <span id="update-text"></span>
+        <button type="button" class="link" id="update-notes">What's new</button>
+        <button type="button" class="btn primary small" id="update-go">Update now</button>
+        <button type="button" class="icon-btn small" id="update-dismiss" title="Later">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
 
       <main class="home-main">
         <div id="saved-section" class="hidden">
@@ -49,9 +62,69 @@
         <span class="sep">·</span>
         <button type="button" class="link" data-guide>Tailscale setup guide</button>
         <span class="sep">·</span>
+        <a href="https://github.com/patientboy/glance/blob/main/docs/screen-sharing.md" data-ext>Screen sharing setup</a>
+        <span class="sep">·</span>
         <a href="https://github.com/patientboy/glance" data-ext>Source on GitHub</a>
       </footer>
     </section>
+
+    <!-- Settings -->
+    <dialog id="settings">
+      <div class="dlg-head">
+        <div class="dlg-icon">
+          <svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></svg>
+        </div>
+        <div>
+          <h3>Settings</h3>
+          <div class="muted" id="app-version">Glance</div>
+        </div>
+        <button type="button" class="icon-btn dlg-close" id="settings-close" title="Close">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+
+      <div class="field">
+        <span>Appearance</span>
+        <div class="segmented" id="theme-seg">
+          <button type="button" data-theme="system">System</button>
+          <button type="button" data-theme="light">Light</button>
+          <button type="button" data-theme="dark">Dark</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <span>Updates</span>
+        <div class="segmented" id="upd-mode">
+          <button type="button" data-mode="auto">Automatic</button>
+          <button type="button" data-mode="ask">Ask first</button>
+          <button type="button" data-mode="off">Off</button>
+        </div>
+        <div class="hint" id="upd-mode-hint"></div>
+      </div>
+
+      <div class="upd-row">
+        <button type="button" class="btn" id="upd-check">Check now</button>
+        <span id="upd-status" class="upd-status"></span>
+      </div>
+
+      <div class="settings-links">
+        <button type="button" class="link" data-guide>Tailscale setup guide</button>
+        <span class="sep">·</span>
+        <a href="https://github.com/patientboy/glance/blob/main/docs/screen-sharing.md" data-ext>Screen sharing setup</a>
+        <span class="sep">·</span>
+        <a href="https://github.com/patientboy/glance/releases" data-ext>Release notes</a>
+      </div>
+    </dialog>
+
+    <!-- Installing an update -->
+    <div id="updating" class="hidden">
+      <div class="overlay-card">
+        <div class="spinner"></div>
+        <h3 id="updating-text">Updating Glance…</h3>
+        <div class="progress"><div id="updating-bar"></div></div>
+        <p class="muted">Glance restarts by itself when it's done.</p>
+      </div>
+    </div>
 
     <!-- Tailscale setup guide -->
     <dialog id="guide">
@@ -63,7 +136,7 @@
           <h3>Using Glance with Tailscale</h3>
           <div class="muted">Your own private network, then your screens on it</div>
         </div>
-        <button type="button" class="icon-btn guide-close" id="guide-close" title="Close">
+        <button type="button" class="icon-btn dlg-close" id="guide-close" title="Close">
           <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </div>
@@ -95,8 +168,13 @@
         <ul>
           <li><b>macOS:</b> System Settings → General → Sharing → <b>Screen Sharing</b>. Log in with your Mac's short username and password.</li>
           <li><b>Linux:</b> GNOME Remote Desktop (VNC), KDE Krfb, x11vnc or TigerVNC, with a VNC password.</li>
-          <li><b>Windows:</b> TightVNC, UltraVNC or RealVNC Server, with a VNC password.</li>
+          <li><b>Windows:</b> TightVNC or UltraVNC, with a VNC password.</li>
+          <li><b>Android:</b> droidVNC-NG. iPhones and iPads can't be controlled.</li>
         </ul>
+        <p>
+          Step-by-step for every system:
+          <a href="https://github.com/patientboy/glance/blob/main/docs/screen-sharing.md" data-ext>Screen sharing setup</a>.
+        </p>
 
         <h4><span class="step">4</span>Connect</h4>
         <p class="guide-desktop">
@@ -143,8 +221,8 @@
           </div>
         </div>
         <label class="field">
-          <span>macOS username</span>
-          <input id="login-user" autocomplete="off" spellcheck="false" placeholder="Short name, e.g. ben" />
+          <span>Username</span>
+          <input id="login-user" autocomplete="off" spellcheck="false" placeholder="Mac short name. Leave empty for a VNC password" />
         </label>
         <label class="field">
           <span>Password</span>

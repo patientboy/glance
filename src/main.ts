@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { keysymFor } from "./keys";
 import { initTouch } from "./touch";
 import { initSoftKeyboard } from "./softkbd";
+import { initSettings } from "./settings";
 import "./style.css";
 
 type Peer = { name: string; dnsName: string; ip: string; os: string; online: boolean };
@@ -775,6 +776,10 @@ async function boot() {
   $("tb-kbd").classList.toggle("hidden", !plat.mobile);
 
   syncToggles();
+  initSettings({
+    mobile: plat.mobile,
+    busy: () => inSession || $<HTMLDialogElement>("login").open,
+  });
   if (plat.discovery) {
     loadPeers();
   } else {

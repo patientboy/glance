@@ -1,8 +1,12 @@
 name: Build
 
+# Pushes to main build everything as downloadable artifacts.
+# Pushing a version tag (git tag v0.3.0 && git push origin v0.3.0) also publishes a GitHub
+# Release with signed updates, which installed copies of Glance pick up.
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 concurrency:
@@ -10,11 +14,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  windows:
+    name: Windows (installer)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Tag builds (v1.2.3) take their version from the tag.
+      - name: Version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const v=process.env.GITHUB_REF_NAME.slice(1);for(const f of ['src-tauri/tauri.conf.json','package.json']){const j=JSON.parse(fs.readFileSync(f,'utf8'));j.version=v;fs.writeFileSync(f,JSON.stringify(j,null,2)+'\\n')}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Build installer
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            npx tauri build --bundles nsis
+          fi
+          mkdir out
+          B=src-tauri/target/release/bundle/nsis
+          cp "$(ls $B/*-setup.exe | head -1)" out/Glance-windows-x64-setup.exe
+          if ls $B/*-setup.exe.sig >/dev/null 2>&1; then
+            cp "$(ls $B/*-setup.exe.sig | head -1)" out/Glance-windows-x64-setup.exe.sig
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glance-Windows
+          path: out/*
+          if-no-files-found: error
+
   macos:
     name: macOS (universal .dmg)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      # Tag builds (v1.2.3) take their version from the tag.
+      - name: Version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const v=process.env.GITHUB_REF_NAME.slice(1);for(const f of ['src-tauri/tauri.conf.json','package.json']){const j=JSON.parse(fs.readFileSync(f,'utf8'));j.version=v;fs.writeFileSync(f,JSON.stringify(j,null,2)+'\\n')}"
 
       - uses: actions/setup-node@v4
         with:
@@ -32,12 +91,27 @@ jobs:
       - run: npm ci
 
       - name: Build app + dmg (ad-hoc signed, Apple Silicon + Intel)
-        run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            npx tauri build --target universal-apple-darwin --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            npx tauri build --target universal-apple-darwin --bundles app,dmg
+          fi
+          mkdir out
+          B=src-tauri/target/universal-apple-darwin/release/bundle
+          cp "$(ls $B/dmg/*.dmg | head -1)" out/Glance-macos-universal.dmg
+          if [ -f $B/macos/Glance.app.tar.gz ]; then
+            cp $B/macos/Glance.app.tar.gz out/Glance-macos-universal.app.tar.gz
+            cp $B/macos/Glance.app.tar.gz.sig out/Glance-macos-universal.app.tar.gz.sig
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: Glance-macOS
-          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: out/*
           if-no-files-found: error
 
   android:
@@ -47,6 +121,12 @@ jobs:
       NDK_VERSION: 27.2.12479018
     steps:
       - uses: actions/checkout@v4
+      # Tag builds (v1.2.3) take their version from the tag.
+      - name: Version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const v=process.env.GITHUB_REF_NAME.slice(1);for(const f of ['src-tauri/tauri.conf.json','package.json']){const j=JSON.parse(fs.readFileSync(f,'utf8'));j.version=v;fs.writeFileSync(f,JSON.stringify(j,null,2)+'\\n')}"
 
       - uses: actions/setup-node@v4
         with:
@@ -106,6 +186,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      # Tag builds (v1.2.3) take their version from the tag.
+      - name: Version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const v=process.env.GITHUB_REF_NAME.slice(1);for(const f of ['src-tauri/tauri.conf.json','package.json']){const j=JSON.parse(fs.readFileSync(f,'utf8'));j.version=v;fs.writeFileSync(f,JSON.stringify(j,null,2)+'\\n')}"
 
       - uses: actions/setup-node@v4
         with:
@@ -159,3 +245,46 @@ jobs:
           name: Glance-iOS-unsigned
           path: Glance-ios-unsigned.ipa
           if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
+      # latest.json tells installed copies of Glance where the new version is.
+      - name: Write latest.json
+        run: |
+          ls -la files
+          node -e "
+            const fs = require('fs');
+            const tag = process.env.GITHUB_REF_NAME;
+            const base = 'https://github.com/' + process.env.GITHUB_REPOSITORY + '/releases/download/' + tag + '/';
+            const entry = (file) => ({ signature: fs.readFileSync('files/' + file + '.sig', 'utf8').trim(), url: base + file });
+            const mac = entry('Glance-macos-universal.app.tar.gz');
+            fs.writeFileSync('files/latest.json', JSON.stringify({
+              version: tag.slice(1),
+              notes: 'https://github.com/' + process.env.GITHUB_REPOSITORY + '/releases/tag/' + tag,
+              pub_date: new Date().toISOString(),
+              platforms: {
+                'windows-x86_64': entry('Glance-windows-x64-setup.exe'),
+                'darwin-aarch64': mac,
+                'darwin-x86_64': mac,
+              },
+            }, null, 2));
+          "
+          cat files/latest.json
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" \
+            --title "Glance ${GITHUB_REF_NAME#v}" --generate-notes

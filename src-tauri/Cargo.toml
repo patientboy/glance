@@ -1,6 +1,6 @@
 [package]
 name = "glance"
-version = "0.1.0"
+version = "0.2.0"
 description = "A VNC client built for Tailscale"
 edition = "2021"
 
@@ -30,6 +30,8 @@ md-5 = "0.10"
 # Clipboard sync: desktop only (phones need their own clipboard APIs).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 arboard = "3"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 # Saved passwords: Windows Credential Manager / Apple Keychain. (None on Android yet.)
 [target.'cfg(windows)'.dependencies]
