@@ -105,7 +105,7 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     if bg.settings.lock().unwrap().relay {
         start_relay(app);
     }
-    crate::share::apply(app);
+    crate::share::apply(app, false);
     sync_tray(app);
 
     let hidden = std::env::args().any(|a| a == BACKGROUND_ARG);
@@ -211,7 +211,7 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>) {
             }
             "share" => {
                 update_settings(app, |s| s.share.enabled = !s.share.enabled);
-                crate::share::apply(app);
+                crate::share::apply(app, true);
                 let _ = app.emit("share-settings", settings(app).share);
             }
             "quit" => app.exit(0),

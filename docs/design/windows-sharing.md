@@ -1,6 +1,15 @@
 # Design: "Share this computer" on Windows
 
-Status: proposal · December 2026
+Status: version 1 built (milestones 1–6) · December 2026. Phase 2 (the Windows service) not
+started.
+
+**Decisions made while building:**
+- The Windows installer isn't code-signed today. CI can sign once a `WINDOWS_SIGN_COMMAND`
+  secret is added (see [signing.md](../signing.md)).
+- The firewall rule is added by the app when sharing is first turned on (one administrator
+  prompt), not by the installer, because the installer runs per user without administrator
+  rights.
+- The tray icon is part of version 1. It's needed for start at sign-in anyway.
 
 ## Summary
 

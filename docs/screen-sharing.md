@@ -8,7 +8,7 @@ shows up in Glance with a green **Screen Sharing** badge.
 | Machine to control | VNC server | Difficulty |
 | --- | --- | --- |
 | [macOS](#macos) | Built in (Screen Sharing) | Easy: one switch |
-| [Windows](#windows) | TightVNC or UltraVNC (free) | Easy: install and set a password |
+| [Windows](#windows) | Built into Glance, or TightVNC / UltraVNC (free) | Easy: one switch in Glance |
 | [Linux](#linux) | Built into GNOME and KDE, or x11vnc / TigerVNC / wayvnc | Depends on the desktop |
 | [Raspberry Pi](#raspberry-pi) | wayvnc (built in) | Easy |
 | [Android](#android) | droidVNC-NG (free app) | Easy |
@@ -65,8 +65,36 @@ For a Mac you reach from far away (a Mac mini at home, for example):
 
 ## Windows
 
-Windows has no built-in VNC server; Remote Desktop uses a different protocol (RDP). Install
-a free VNC server. **TightVNC** is the simplest:
+Windows has no built-in VNC server; Remote Desktop uses a different protocol (RDP). There are
+two ways to share a Windows PC.
+
+### Share this computer (built into Glance)
+
+1. Install Glance on the PC and open **Settings → Share this computer**.
+2. Turn it on. Windows asks once for administrator permission to add a firewall rule that
+   only allows Tailscale addresses (`100.64.0.0/10`). Glance also starts at sign-in from
+   now on, so the PC stays reachable. You can turn that off in Settings.
+3. Choose who can connect:
+   - **My devices only** (default): devices signed in to the same Tailscale account as this
+     PC. They connect without a prompt.
+   - **Ask me about others**: anyone else on your tailnet can ask. A prompt on the PC shows
+     who it is; if nobody answers within 30 seconds, they're turned away.
+4. Connect from Glance on another device. No password is needed, because Tailscale already
+   checks who is connecting. Other VNC viewers can use the optional **password** in the same
+   section.
+
+Glance shows a banner and changes the tray icon's tooltip while someone is viewing, with a
+**Disconnect** button. Glance listens only on the PC's Tailscale address, never on your local
+network or the internet. Each session is recorded in `share-log.txt` in Glance's app data
+folder.
+
+What it can't do yet: show the Windows sign-in screen or UAC (administrator) prompts, work
+before someone signs in after a reboot, or control windows running as administrator. If you
+need those, use TightVNC as a service (below).
+
+### TightVNC (works at the sign-in screen)
+
+**TightVNC** is the simplest standalone server:
 
 1. Download **TightVNC** from [tightvnc.com](https://www.tightvnc.com/download.php) (the
    64-bit installer).
