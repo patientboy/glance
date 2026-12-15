@@ -38,6 +38,9 @@ described for each system below.
 
 macOS has a VNC server built in, and Glance logs in with your normal Mac account.
 
+If Glance is installed on the Mac, **Settings → Screen sharing on this Mac** shows whether it's
+on, can turn it on (macOS asks for an administrator password), and opens the page below.
+
 1. Open **System Settings → General → Sharing**.
 2. Turn on **Screen Sharing**.
    - If it's greyed out, **Remote Management** is on. That also works with Glance, so leave

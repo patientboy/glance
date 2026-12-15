@@ -2,6 +2,7 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { keysymFor } from "./keys";
 import { initTouch } from "./touch";
@@ -1164,33 +1165,109 @@ function refreshSaved() {
   renderSaved();
 }
 
-/** Desktop: this computer can act as a wake relay for its own network. */
-function initRelay() {
+type RelayStatus = { enabled: boolean; address?: string | null; error?: string | null };
+
+/**
+ * Desktop: the wake relay and start at sign-in. Both live on the Rust side so they work while
+ * Glance runs in the background with no window; when either is on, Glance has a tray icon and
+ * closing this window hides it there.
+ */
+async function initBackground() {
   if (plat.mobile || !isMainWindow) return;
-  const box = $<HTMLInputElement>("relay-on");
-  const status = $("relay-status");
-  const apply = async (on: boolean) => {
-    status.textContent = on ? "Starting…" : "Off. Other devices can't wake machines through this computer.";
-    status.className = "hint";
-    try {
-      const addr = await invoke<string | null>("relay_set", { enabled: on });
-      if (addr) {
-        status.textContent = `On. Other devices can use ${addr} as their wake relay while Glance is open here.`;
-        status.className = "hint ok";
-      }
-    } catch (e) {
-      status.textContent = `Couldn't start the relay: ${e}`;
-      status.className = "hint err";
-      box.checked = false;
+  const relayBox = $<HTMLInputElement>("relay-on");
+  const relayHint = $("relay-status");
+  const autoBox = $<HTMLInputElement>("autostart-on");
+  const autoHint = $("autostart-status");
+
+  const showRelay = (s: RelayStatus) => {
+    relayBox.checked = s.enabled;
+    if (!s.enabled) {
+      relayHint.textContent = "Off. Other devices can't wake machines through this computer.";
+      relayHint.className = "hint";
+    } else if (s.address) {
+      relayHint.textContent = `On. Other devices can use ${s.address} as their wake relay while Glance is running here.`;
+      relayHint.className = "hint ok";
+    } else if (s.error) {
+      relayHint.textContent = `Waiting to start: ${s.error} Glance keeps trying.`;
+      relayHint.className = "hint err";
+    } else {
+      relayHint.textContent = "Starting…";
+      relayHint.className = "hint";
     }
   };
-  box.checked = localStorage.getItem("glance.relay") === "1";
-  box.addEventListener("change", () => {
-    localStorage.setItem("glance.relay", box.checked ? "1" : "0");
-    apply(box.checked);
+  const keepsRunning = () => relayBox.checked || autoBox.checked;
+  const showAuto = () => {
+    autoHint.textContent = autoBox.checked
+      ? "Glance starts with no window and waits in the tray. Turn this off here or in your system's startup apps."
+      : "Glance only runs when you open it.";
+    autoHint.className = "hint";
+    if (keepsRunning()) autoHint.textContent += " While the wake relay or this is on, closing the window keeps Glance running in the tray.";
+  };
+
+  listen<RelayStatus>("relay-status", (e) => {
+    showRelay(e.payload);
+    showAuto();
   });
-  if (box.checked) apply(true);
-  else status.textContent = "Off. Other devices can't wake machines through this computer.";
+  relayBox.addEventListener("change", async () => {
+    showRelay(await invoke<RelayStatus>("relay_set", { enabled: relayBox.checked }));
+    showAuto();
+  });
+  autoBox.addEventListener("change", async () => {
+    try {
+      autoBox.checked = await invoke<boolean>("autostart_set", { enabled: autoBox.checked });
+    } catch (e) {
+      autoBox.checked = !autoBox.checked;
+      toast(`Couldn't change start at sign-in: ${e}`, "err");
+    }
+    showAuto();
+  });
+  // Hidden to the tray: leave any machine this window was showing.
+  listen("hidden-to-tray", () => inSession && endSession());
+
+  // The relay setting used to live in localStorage: move it over once.
+  if (localStorage.getItem("glance.relay") !== null) {
+    if (localStorage.getItem("glance.relay") === "1") await invoke("relay_set", { enabled: true }).catch(() => {});
+    localStorage.removeItem("glance.relay");
+  }
+  showRelay(await invoke<RelayStatus>("relay_status"));
+  autoBox.checked = await invoke<boolean>("autostart_get").catch(() => false);
+  showAuto();
+}
+
+/** macOS: Screen Sharing on this Mac, so other devices can connect to it. */
+function initMacSharing() {
+  if (plat.os !== "macos" || !isMainWindow) return;
+  $("mac-share-field").classList.remove("hidden");
+  const hint = $("mac-share-status");
+  const onBtn = $<HTMLButtonElement>("mac-share-on");
+  const refresh = async () => {
+    const on = await invoke<boolean>("mac_sharing_status").catch(() => false);
+    onBtn.classList.toggle("hidden", on);
+    hint.className = on ? "hint ok" : "hint";
+    hint.textContent = on
+      ? "On. Devices on your tailnet can connect to this Mac. Choose who can log in, or set a password for other VNC viewers, in Sharing settings."
+      : "Off. Turn it on so you can connect to this Mac from your other devices.";
+  };
+  onBtn.addEventListener("click", async () => {
+    onBtn.disabled = true;
+    hint.textContent = "Waiting for your administrator password…";
+    hint.className = "hint";
+    try {
+      await invoke("mac_sharing_enable");
+    } catch (e) {
+      toast(`Couldn't turn on Screen Sharing: ${e}. Turn it on in Sharing settings instead.`, "err", 8000);
+    } finally {
+      onBtn.disabled = false;
+      refresh();
+    }
+  });
+  $("mac-share-open").addEventListener("click", () =>
+    invoke("mac_sharing_open").catch((e) => toast(`Couldn't open System Settings: ${e}`, "err")),
+  );
+  // Check again whenever Settings opens (it may have changed in System Settings).
+  document.querySelectorAll("[data-settings]").forEach((b) => b.addEventListener("click", refresh));
+  window.addEventListener("focus", () => $<HTMLDialogElement>("settings").open && refresh());
+  refresh();
 }
 
 // ───────────────────────── Shortcut sheet ─────────────────────────
@@ -1275,7 +1352,8 @@ async function boot() {
     checks: isMainWindow,
     busy: () => inSession || $<HTMLDialogElement>("login").open,
   });
-  initRelay();
+  initBackground();
+  initMacSharing();
   if (plat.discovery) {
     loadPeers();
   } else {

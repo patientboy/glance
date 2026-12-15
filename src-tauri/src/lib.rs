@@ -1,3 +1,6 @@
+#[cfg(desktop)]
+mod background;
+mod mac_sharing;
 mod rfb;
 mod tailscale;
 mod wake;
@@ -16,8 +19,6 @@ struct AppState {
     sessions: Mutex<HashMap<String, rfb::Session>>,
     /// Last clipboard text exchanged, so we don't echo the remote clipboard back to it.
     clip_last: Arc<Mutex<String>>,
-    /// The Wake-on-LAN relay's tasks, while it's on.
-    relay: Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
 impl AppState {
@@ -191,18 +192,29 @@ async fn wake(relay: Option<String>, ip: Option<String>, mac: Option<String>) ->
     }
 }
 
-/// Turns this computer into a wake relay for its network (or stops it). Returns the address.
-#[tauri::command]
-async fn relay_set(state: State<'_, AppState>, enabled: bool) -> Result<Option<String>, String> {
-    for t in state.relay.lock().unwrap().drain(..) {
-        t.abort();
+/// Phones: no wake relay, no start at sign-in (the UI hides both).
+#[cfg(mobile)]
+mod background {
+    #[derive(serde::Serialize, Default)]
+    pub struct RelayStatus {
+        enabled: bool,
     }
-    if !enabled {
-        return Ok(None);
+    #[tauri::command]
+    pub fn relay_status() -> RelayStatus {
+        RelayStatus::default()
     }
-    let (tasks, ip) = wake::start_relay().await?;
-    *state.relay.lock().unwrap() = tasks;
-    Ok(Some(ip.to_string()))
+    #[tauri::command]
+    pub fn relay_set(_enabled: bool) -> RelayStatus {
+        RelayStatus::default()
+    }
+    #[tauri::command]
+    pub fn autostart_get() -> bool {
+        false
+    }
+    #[tauri::command]
+    pub fn autostart_set(_enabled: bool) -> Result<bool, String> {
+        Err("Not available on phones".into())
+    }
 }
 
 #[tauri::command]
@@ -236,25 +248,50 @@ fn forget_password(host: String, username: String) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
-    // In-app updates: desktop only (phones update through their store or a sideload).
+    let builder = tauri::Builder::default();
+    // Desktop only. Single instance goes first: opening Glance while it runs in the background
+    // shows its window instead of starting a second copy.
     #[cfg(desktop)]
     let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if !argv.iter().any(|a| a == background::BACKGROUND_ARG) {
+                background::show_main(app);
+            }
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![background::BACKGROUND_ARG]),
+        ))
+        // In-app updates (phones update through their store or a sideload).
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init());
-    builder
+        .plugin(tauri_plugin_process::init())
+        .manage(background::Background::default());
+    let app = builder
+        .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 wake::set_store(dir.join("wake-macs.json"));
             }
+            #[cfg(desktop)]
+            background::setup(app.handle());
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // Closing a window ends its session.
-            if let tauri::WindowEvent::Destroyed = event {
-                window.state::<AppState>().end(window.label());
+        .on_window_event(|window, event| match event {
+            // While Glance keeps running (wake relay, start at sign-in), closing the main window
+            // hides it to the tray.
+            #[cfg(desktop)]
+            tauri::WindowEvent::CloseRequested { api, .. }
+                if window.label() == "main" && background::keeps_running(window.app_handle()) =>
+            {
+                api.prevent_close();
+                let _ = window.hide();
+                // The page disconnects from any machine it was showing.
+                let _ = tauri::Emitter::emit(window, "hidden-to-tray", ());
             }
+            // Closing a window ends its session.
+            tauri::WindowEvent::Destroyed => window.state::<AppState>().end(window.label()),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             platform,
@@ -265,13 +302,26 @@ pub fn run() {
             push_clipboard,
             send_files,
             wake,
-            relay_set,
+            background::relay_status,
+            background::relay_set,
+            background::autostart_get,
+            background::autostart_set,
+            mac_sharing::mac_sharing_status,
+            mac_sharing::mac_sharing_enable,
+            mac_sharing::mac_sharing_open,
             list_peers,
             probe,
             get_saved_password,
             save_password,
             forget_password
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running Glance");
+    app.run(|_app, _event| {
+        // macOS: clicking the Dock icon while the window is hidden brings it back.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            background::show_main(_app);
+        }
+    });
 }

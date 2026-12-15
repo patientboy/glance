@@ -140,8 +140,9 @@ a home server).
      Wake-on-LAN turned on in the BIOS/UEFI.
    - Linux: `sudo ethtool -s <interface> wol g` (make it permanent with your network manager).
 2. **Turn on the relay.** On the always-on computer, open Glance → **Settings** → tick
-   **Wake relay**. Glance must stay open there. It listens only on its Tailscale address
-   (port 5959) and only answers devices on your tailnet.
+   **Wake relay**. Glance must keep running there: closing its window keeps it running in
+   the tray, and **Start at sign-in** starts it again after a restart. It listens only on its
+   Tailscale address (port 5959) and only answers devices on your tailnet.
 3. **Point the machine at the relay.** On any device, open the sleeping machine's card menu
    **⋯** → **Machine settings**, and pick the relay under *Wake-on-LAN*. The MAC address is
    optional: the relay learns it by itself while the machine is online.
