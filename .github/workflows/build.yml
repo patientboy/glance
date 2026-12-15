@@ -47,12 +47,17 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Optional Authenticode signing (see docs/signing.md): a command Tauri runs on each
+          # binary, with %1 standing for the file. Unset = unsigned, as before.
+          WINDOWS_SIGN_COMMAND: ${{ secrets.WINDOWS_SIGN_COMMAND }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}'
-          else
-            npx tauri build --bundles nsis
-          fi
+          CFG=$(node -e '
+            const c = { bundle: {} };
+            if (process.env.GITHUB_REF.startsWith("refs/tags/v")) c.bundle.createUpdaterArtifacts = true;
+            if (process.env.WINDOWS_SIGN_COMMAND) c.bundle.windows = { signCommand: process.env.WINDOWS_SIGN_COMMAND };
+            console.log(JSON.stringify(c));
+          ')
+          npx tauri build --bundles nsis --config "$CFG"
           mkdir out
           B=src-tauri/target/release/bundle/nsis
           cp "$(ls $B/*-setup.exe | head -1)" out/Glance-windows-x64-setup.exe

@@ -112,8 +112,9 @@ pub fn viewer_count<R: Runtime>(app: &AppHandle<R>) -> usize {
     app.state::<Sharing>().status.lock().unwrap().viewers.len()
 }
 
-/// Starts or stops the listener to match the settings.
-pub fn apply<R: Runtime>(app: &AppHandle<R>) {
+/// Starts or stops the listener to match the settings. `interactive`: the person just turned
+/// sharing on, so it's fine to ask for administrator rights (for the firewall rule).
+pub fn apply<R: Runtime>(app: &AppHandle<R>, interactive: bool) {
     let settings = background::settings(app).share;
     stop(app);
     if !settings.enabled || !available() {
@@ -133,6 +134,12 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>) {
     });
     let handle = app.clone();
     let task = tauri::async_runtime::spawn(async move {
+        #[cfg(windows)]
+        if let Err(e) = firewall::ensure(settings.port, interactive).await {
+            log_line(&handle, &format!("firewall: {e}"));
+        }
+        #[cfg(not(windows))]
+        let _ = interactive;
         // Retry until Tailscale is up (at sign-in it often connects a little after Glance).
         let listener = loop {
             match bind(settings.port).await {
@@ -325,6 +332,56 @@ fn utc(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+// ───────────── Windows Firewall ─────────────
+
+/// An inbound rule for Glance on the sharing port, limited to Tailscale addresses
+/// (100.64.0.0/10), so Windows doesn't ask and no other network is opened. Adding it needs
+/// administrator rights: Windows shows its own prompt, once.
+#[cfg(windows)]
+mod firewall {
+    const RULE: &str = "Glance screen sharing";
+
+    fn ps_quote(s: &str) -> String {
+        format!("'{}'", s.replace('\'', "''"))
+    }
+
+    async fn powershell(script: &str) -> Result<String, String> {
+        crate::tailscale::run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", script]).await
+    }
+
+    pub async fn ensure(port: u16, interactive: bool) -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = exe.to_string_lossy().to_string();
+        // Does a matching rule exist? (Reading rules doesn't need administrator rights.)
+        let check = format!(
+            "$r = Get-NetFirewallRule -DisplayName {rule} -ErrorAction SilentlyContinue | Select-Object -First 1; \
+             if ($r) {{ ($r | Get-NetFirewallPortFilter).LocalPort; ($r | Get-NetFirewallApplicationFilter).Program }}",
+            rule = ps_quote(RULE)
+        );
+        let out = powershell(&check).await.unwrap_or_default();
+        let mut lines = out.lines().map(str::trim);
+        if lines.next() == Some(port.to_string().as_str()) && lines.next().is_some_and(|p| p.eq_ignore_ascii_case(&exe)) {
+            return Ok(());
+        }
+        if !interactive {
+            return Err("no firewall rule yet; it's added when sharing is turned on in Settings".into());
+        }
+        let add = format!(
+            "Remove-NetFirewallRule -DisplayName {rule} -ErrorAction SilentlyContinue; \
+             New-NetFirewallRule -DisplayName {rule} -Direction Inbound -Action Allow -Protocol TCP \
+             -LocalPort {port} -RemoteAddress 100.64.0.0/10 -Program {exe} | Out-Null",
+            rule = ps_quote(RULE),
+            exe = ps_quote(&exe),
+        );
+        // Run elevated: Windows asks the user for permission.
+        let elevate = format!(
+            "Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',{}",
+            ps_quote(&add)
+        );
+        powershell(&elevate).await.map(|_| ()).map_err(|e| format!("couldn't add the firewall rule: {e}"))
+    }
+}
+
 // ───────────── VNC password (credential store) ─────────────
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -386,7 +443,7 @@ pub fn share_set(app: AppHandle, settings: ShareSettings) -> ShareStatus {
     let restart = new.enabled != old.enabled || new.port != old.port || new.monitor != old.monitor;
     background::update_settings(&app, |s| s.share = new);
     if restart {
-        apply(&app);
+        apply(&app, true);
     }
     share_status(app)
 }

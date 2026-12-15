@@ -50,6 +50,12 @@ starts from your tailnet instead.
   and wake signals don't cross networks, so Glance on another always-on computer on the same
   network relays them (Settings → *Wake relay*). The relay learns MAC addresses by itself.
   See [Wake-on-LAN](docs/tailscale.md#wake-sleeping-machines).
+- **Share this computer (Windows).** Glance can share its own screen: one switch in Settings,
+  reachable only through Tailscale, your own devices get in without a password, and anyone
+  else has to be approved at the PC. See
+  [Screen sharing setup](docs/screen-sharing.md#share-this-computer-built-into-glance).
+- **Runs in the background** when you want it to: start at sign-in, a tray icon, and closing
+  the window keeps sharing and the wake relay going.
 - **Edge-to-edge window** on Windows and macOS, with no separate title bar.
 - **Touch controls** on phones and tablets (see below).
 - **Light, dark or system theme**, including the window's title bar.
@@ -148,6 +154,9 @@ target-dir = "C:/somewhere/outside/onedrive/glance"
 
 - `src-tauri/src/tailscale.rs`: tailnet discovery, Taildrop
 - `src-tauri/src/wake.rs`: Wake-on-LAN and the wake relay
+- `src-tauri/src/host/`: the sharing server: RFB protocol, Raw/ZRLE/Tight encoders, Windows capture and input
+- `src-tauri/src/share.rs`: Share this computer: Tailscale-only listener, `whois` access checks, approvals
+- `src-tauri/src/background.rs`: start at sign-in, tray icon, settings kept on the Rust side
 - `src-tauri/src/rfb/`: RFB/VNC protocol (`mod.rs` session/handshake/update loop, `auth.rs`
   VNC + Apple auth, `secure.rs` RSA-AES and VeNCrypt, `decode.rs` ZRLE/Tight/JPEG, `batch.rs` binary UI event format)
 - `src/main.ts`: UI, canvas rendering, mouse/keyboard; `src/keys.ts`: keysym mapping;
