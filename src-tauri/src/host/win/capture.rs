@@ -76,18 +76,24 @@ fn for_each_output(mut f: impl FnMut(&IDXGIAdapter1, &IDXGIOutput, &DXGI_OUTPUT_
     Ok(())
 }
 
-/// The capture thread; stops when dropped.
+/// The capture thread; told to stop when dropped. It isn't joined: dropping happens on async
+/// tasks, and the thread notices within about 100 ms on its own.
 pub struct Capture {
     stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+    _thread: Option<JoinHandle<()>>,
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+    }
+}
+
+/// Sleeps up to `dur`, waking early when told to stop.
+fn nap(stop: &AtomicBool, dur: Duration) {
+    let end = Instant::now() + dur;
+    while !stop.load(Ordering::Relaxed) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100).min(end - Instant::now()));
     }
 }
 
@@ -98,7 +104,7 @@ pub fn start(screen: Arc<Screen>, monitor: usize, input: Arc<WinInput>) -> Captu
         .name("glance-capture".into())
         .spawn(move || run(&screen, monitor, &input, &s))
         .ok();
-    Capture { stop, thread }
+    Capture { stop, _thread: thread }
 }
 
 fn run(screen: &Screen, monitor: usize, input: &WinInput, stop: &AtomicBool) {
@@ -120,7 +126,7 @@ fn run(screen: &Screen, monitor: usize, input: &WinInput, stop: &AtomicBool) {
                         }
                     }
                 }
-                std::thread::sleep(Duration::from_millis(200));
+                nap(stop, Duration::from_millis(200));
             }
             Err(e) => {
                 log::warn(&format!("Desktop Duplication unavailable, using GDI: {e:#}"));
@@ -374,13 +380,13 @@ impl Drop for Gdi {
 fn gdi_for(screen: &Screen, monitor: usize, input: &WinInput, stop: &AtomicBool, dur: Duration) {
     let mons = monitors();
     let m = mons.get(monitor).or(mons.first()).cloned();
-    let Some(m) = m else { return std::thread::sleep(dur) };
+    let Some(m) = m else { return nap(stop, dur) };
     input.set_placement(Placement { x: m.x, y: m.y });
     let gdi = match Gdi::new(&m) {
         Ok(g) => g,
         Err(e) => {
             log::warn(&format!("GDI capture unavailable: {e:#}"));
-            return std::thread::sleep(dur);
+            return nap(stop, dur);
         }
     };
     screen.resize(m.w as u16, m.h as u16);
@@ -389,6 +395,6 @@ fn gdi_for(screen: &Screen, monitor: usize, input: &WinInput, stop: &AtomicBool,
         if let Ok(data) = gdi.grab() {
             screen.update(|f| f.blit_bgra(data, m.w as usize * 4));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        nap(stop, Duration::from_millis(100));
     }
 }
