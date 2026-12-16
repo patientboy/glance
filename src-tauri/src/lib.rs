@@ -79,6 +79,23 @@ mod clipboard {
     }
 }
 
+/// The name a saved password is kept under: `user@host`, or `@host` for a VNC password with
+/// no username (no username is empty, so the two can't collide). Existing entries keep working.
+#[cfg_attr(not(any(windows, target_os = "macos", target_os = "ios")), allow(dead_code))]
+fn credential_name(host: &str, user: &str) -> String {
+    format!("{}@{}", user.trim(), host.trim())
+}
+
+#[cfg(test)]
+mod credential_tests {
+    #[test]
+    fn names() {
+        assert_eq!(super::credential_name("100.64.0.1", "pi"), "pi@100.64.0.1");
+        assert_eq!(super::credential_name("100.64.0.1", ""), "@100.64.0.1");
+        assert_ne!(super::credential_name("h", ""), super::credential_name("h", " x"));
+    }
+}
+
 /// Saved passwords: Windows Credential Manager / Apple Keychain.
 #[cfg(any(windows, target_os = "macos", target_os = "ios"))]
 mod secrets {
@@ -86,7 +103,7 @@ mod secrets {
     pub const AVAILABLE: bool = true;
 
     fn entry(host: &str, user: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(SERVICE, &format!("{user}@{host}")).map_err(|e| e.to_string())
+        keyring::Entry::new(SERVICE, &super::credential_name(host, user)).map_err(|e| e.to_string())
     }
     pub fn get(host: &str, user: &str) -> Option<String> {
         entry(host, user).ok()?.get_password().ok()
@@ -295,6 +312,16 @@ fn forget_password(host: String, username: String) {
     secrets::forget(&host, &username)
 }
 
+/// Forgets the encrypted-login identity remembered for a server, so the next connection asks.
+#[tauri::command]
+fn forget_server_identity(host: String, port: u16) -> Result<(), String> {
+    let host = host.trim();
+    if host.is_empty() || host.len() > 255 || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("That isn't a valid host name or address.".into());
+    }
+    rfb::trust::forget(&rfb::trust::endpoint(host, port))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -322,6 +349,7 @@ pub fn run() {
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 wake::set_store(dir.join("wake-macs.json"));
+                rfb::trust::set_store(dir.join("trusted-servers.json"));
             }
             #[cfg(desktop)]
             background::setup(app.handle());
@@ -370,7 +398,8 @@ pub fn run() {
             probe,
             get_saved_password,
             save_password,
-            forget_password
+            forget_password,
+            forget_server_identity
         ])
         .build(tauri::generate_context!())
         .expect("error while running Glance");

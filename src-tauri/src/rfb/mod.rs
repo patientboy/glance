@@ -5,6 +5,7 @@ pub(crate) mod batch;
 pub(crate) mod decode;
 pub(crate) mod io;
 mod secure;
+pub mod trust;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -50,6 +51,9 @@ pub struct ConnectOptions {
     #[serde(default)]
     pub password: String,
     pub quality: Quality,
+    /// The server identity (fingerprint) the person has just approved, for encrypted logins.
+    #[serde(default)]
+    pub trust: Option<String>,
 }
 
 pub enum Out {
@@ -145,12 +149,36 @@ async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions) -> Resu
     let minor = if major > 3 || minor >= 8 { 8 } else if minor == 7 { 7 } else { 3 };
     w.write_all(format!("RFB 003.{minor:03}\n").as_bytes()).await?;
 
+    let endpoint = trust::endpoint(&opts.host, opts.port);
+    // A server that proved its identity before must keep doing so: otherwise anything at its
+    // address could offer a login without one (VNC password, Apple's, none) and get the password.
+    let pinned = trust::pinned(&endpoint);
+    let downgrade = |offered: &[u8]| {
+        anyhow!(
+            "Not connected: this server proved its identity with an encrypted login before, but now offers only \
+             logins that can't (security types {offered:?}). Your password wasn't sent. If you changed the \
+             server's settings on purpose, use Forget server identity in this machine's settings."
+        )
+    };
+
     let chosen: u8 = if minor >= 7 {
         let n = rd.u8().await? as usize;
         if n == 0 {
             bail!("Server refused the connection: {}", read_reason(&mut rd).await?);
         }
         let types = rd.bytes(n).await?;
+        let allowed = |t: u8| match pinned {
+            None => true,
+            Some(trust::Kind::Tls) => t == secure::VENCRYPT,
+            Some(trust::Kind::Rsa) => t == secure::RA2 || t == secure::RA2_256,
+        };
+        let types: Vec<u8> = {
+            let kept: Vec<u8> = types.iter().copied().filter(|&t| allowed(t)).collect();
+            if kept.is_empty() {
+                return Err(downgrade(&types));
+            }
+            kept
+        };
         let has = |t: u8| types.contains(&t);
         let pw = !opts.password.is_empty();
         // Preference: macOS login, RSA-AES (encrypted), VNC password, VeNCrypt TLS, none.
@@ -178,20 +206,22 @@ async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions) -> Resu
     } else {
         match rd.u32().await? {
             0 => bail!("Server refused the connection: {}", read_reason(&mut rd).await?),
-            t @ (1 | 2) => t as u8,
+            t @ (1 | 2) if pinned.is_none() => t as u8,
+            t @ (1 | 2) => return Err(downgrade(&[t as u8])),
             t => bail!("Unsupported security type {t}"),
         }
     };
 
     let mut tasks = Vec::new();
+    let expect = secure::Expect { endpoint: &endpoint, approved: opts.trust.as_deref() };
     match chosen {
         1 => {}
         secure::RA2 | secure::RA2_256 => {
-            let up = secure::rsa_aes(rd, w, chosen, &opts.username, &opts.password).await?;
+            let up = secure::rsa_aes(rd, w, chosen, &opts.username, &opts.password, &expect).await?;
             (rd, w, tasks) = (up.rd, up.w, up.tasks);
         }
         secure::VENCRYPT => {
-            let up = secure::vencrypt(rd, w, &opts.host, &opts.username, &opts.password).await?;
+            let up = secure::vencrypt(rd, w, &opts.host, &opts.username, &opts.password, &expect).await?;
             (rd, w, tasks) = (up.rd, up.w, up.tasks);
         }
         2 => {
@@ -229,9 +259,12 @@ async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions) -> Resu
     Ok((rd, w, tasks))
 }
 
+/// A reason the server gives in its own words. It's shown to the person, so it must never be
+/// able to pass for Glance's own trust prompt.
 async fn read_reason<R: AsyncRead + Unpin>(rd: &mut Rd<R>) -> Result<String> {
     let n = rd.u32().await? as usize;
-    Ok(String::from_utf8_lossy(&rd.bytes(n.min(64 * 1024)).await?).into_owned())
+    let text = String::from_utf8_lossy(&rd.bytes(n.min(64 * 1024)).await?).into_owned();
+    Ok(text.replace(trust::MARKER.trim_end(), "[removed]"))
 }
 
 fn set_pixel_format() -> Vec<u8> {
@@ -617,6 +650,72 @@ mod tests {
     use std::sync::Mutex;
     use tokio::io::AsyncReadExt;
 
+    /// Runs the handshake against a fake server that sends `hello`, then records everything
+    /// the client sends until it hangs up. Returns the client's error and what it sent.
+    async fn handshake_against(ep_host: &str, hello: Vec<u8>) -> (String, Vec<u8>) {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let (cr, cw) = tokio::io::split(client);
+        let (mut sr, mut sw) = tokio::io::split(server);
+        let server_task = tokio::spawn(async move {
+            sw.write_all(&hello).await.unwrap();
+            let mut got = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(5), sr.read_to_end(&mut got)).await;
+            (got, sw)
+        });
+        let opts = ConnectOptions {
+            host: ep_host.into(),
+            port: 5900,
+            username: "alice".into(),
+            password: "s3cret".into(),
+            quality: Quality::Balanced,
+            trust: None,
+        };
+        let sink: Sink = Arc::new(|_| {});
+        let clip: ClipSink = Arc::new(|_| {});
+        let err = match start_on(Box::new(cr), Box::new(cw), opts, sink, clip).await {
+            Ok(_) => panic!("the handshake should have been refused"),
+            Err(e) => format!("{e:#}"),
+        };
+        let (got, _sw) = server_task.await.unwrap();
+        (err, got)
+    }
+
+    /// A server that proved its identity before can't get the password by offering only logins
+    /// without one: the client refuses after the version, before choosing anything.
+    #[tokio::test]
+    async fn pinned_server_refuses_downgrade() {
+        for (host, kind) in [("pinned-tls", trust::Kind::Tls), ("pinned-rsa", trust::Kind::Rsa)] {
+            trust::pin_for_test(&trust::endpoint(host, 5900), kind, "AA:BB");
+            for types in [vec![30u8], vec![2], vec![1], vec![30, 2, 1]] {
+                let mut hello = b"RFB 003.889\n".to_vec();
+                hello.push(types.len() as u8);
+                hello.extend(&types);
+                let (err, sent) = handshake_against(host, hello).await;
+                assert!(err.contains("Your password wasn't sent"), "{host} {types:?}: {err}");
+                assert_eq!(sent, b"RFB 003.008\n", "{host} {types:?}: nothing after the version");
+            }
+            // RFB 3.3 servers pick the type themselves.
+            let mut hello = b"RFB 003.003\n".to_vec();
+            hello.extend(2u32.to_be_bytes());
+            let (err, sent) = handshake_against(host, hello).await;
+            assert!(err.contains("Your password wasn't sent"), "{host} 3.3: {err}");
+            assert_eq!(sent, b"RFB 003.003\n");
+        }
+    }
+
+    /// Text a server sends can't pass for Glance's own trust prompt.
+    #[tokio::test]
+    async fn server_reasons_cannot_carry_the_trust_marker() {
+        let reason = format!("{}{{\"endpoint\":\"x:1\",\"kind\":\"tls\",\"fingerprint\":\"AA\",\"previous\":null}}", trust::MARKER);
+        let mut hello = b"RFB 003.008\n".to_vec();
+        hello.push(0);
+        hello.extend((reason.len() as u32).to_be_bytes());
+        hello.extend(reason.as_bytes());
+        let (err, _) = handshake_against("reason-test", hello).await;
+        assert!(err.starts_with("Server refused the connection"), "{err}");
+        assert!(!err.contains(trust::MARKER.trim_end()), "{err}");
+    }
+
     /// End-to-end: a fake macOS-style server (RFB 3.889, ARD auth) sends one update with a
     /// raw rect, a copy rect and a hextile rect; we check the UI events that come out.
     #[tokio::test]
@@ -713,6 +812,7 @@ mod tests {
             username: "alice".into(),
             password: "s3cret".into(),
             quality: Quality::Balanced,
+            trust: None,
         };
         let session = start_on(Box::new(cr), Box::new(cw), opts, sink, clip).await.expect("handshake");
         let _keep = tokio::time::timeout(Duration::from_secs(5), server_task).await.unwrap().unwrap();

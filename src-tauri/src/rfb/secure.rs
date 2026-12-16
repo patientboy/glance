@@ -3,8 +3,12 @@
 //! * **RSA-AES** (security types 5 and 129, "RA2" / "RA2_256"): what TigerVNC 1.13+ and
 //!   wayvnc (Raspberry Pi OS) offer. RSA key exchange, then every byte of the session is
 //!   encrypted with AES-EAX. Logs in with a username + password or a password.
-//! * **VeNCrypt** (type 19) with the X.509 subtypes: TLS (any certificate accepted, since
-//!   home servers use self-signed ones), then no auth, a VNC password, or username + password.
+//! * **VeNCrypt** (type 19) with the X.509 subtypes: TLS, then no auth, a VNC password, or
+//!   username + password.
+//!
+//! Home servers make their own certificates and keys, so both are checked by trust on first
+//! use (see `trust.rs`): the server's identity is checked before anything that depends on the
+//! password is sent, and a new or changed identity stops the login until the person approves it.
 //!   The anonymous-TLS subtypes need cipher suites rustls doesn't have, so they're refused.
 
 use std::sync::{Arc, OnceLock};
@@ -24,7 +28,15 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::task::AbortHandle;
 
 use super::io::Rd;
+use super::trust::{self, Kind};
 use super::{auth, BoxR, BoxW};
+
+/// Who the app expects to be talking to: the endpoint (`host:port`) the identity is remembered
+/// under, and the fingerprint the person has just approved, if any.
+pub struct Expect<'a> {
+    pub endpoint: &'a str,
+    pub approved: Option<&'a str>,
+}
 
 pub const RA2: u8 = 5;
 pub const RA2_256: u8 = 129;
@@ -185,7 +197,7 @@ fn hash(wide: bool, parts: &[&[u8]]) -> Vec<u8> {
 
 /// RSA-AES login (type 5 = AES-128/SHA-1, 129 = AES-256/SHA-256). Returns the encrypted
 /// connection, ready for the SecurityResult.
-pub async fn rsa_aes(mut rd: Rd<BoxR>, mut w: BoxW, kind: u8, user: &str, pass: &str) -> Result<Upgraded> {
+pub async fn rsa_aes(mut rd: Rd<BoxR>, mut w: BoxW, kind: u8, user: &str, pass: &str, expect: &Expect<'_>) -> Result<Upgraded> {
     let wide = kind == RA2_256;
     let key_bytes = if wide { 32 } else { 16 };
 
@@ -200,6 +212,8 @@ pub async fn rsa_aes(mut rd: Rd<BoxR>, mut w: BoxW, kind: u8, user: &str, pass: 
     let server_msg = key_message(bits, &n, &e);
     let server_pub = RsaPublicKey::new(BigUint::from_bytes_be(&n), BigUint::from_bytes_be(&e))
         .context("The server sent an invalid RSA key")?;
+    // Is this the server we trusted before? Checked before we send anything at all.
+    trust::check(expect.endpoint, Kind::Rsa, &trust::fingerprint(&server_msg), expect.approved)?;
 
     // Ours, and our half of the session key.
     let ours = tokio::task::spawn_blocking(client_key).await?;
@@ -260,12 +274,14 @@ pub async fn rsa_aes(mut rd: Rd<BoxR>, mut w: BoxW, kind: u8, user: &str, pass: 
 
 // ───────────── VeNCrypt (X.509 TLS) ─────────────
 
-/// Home VNC servers use self-signed certificates, so any certificate is accepted. The
-/// connection is still encrypted, and it runs inside Tailscale's own encryption anyway.
+/// Home VNC servers use self-signed certificates, which no authority vouches for, so the TLS
+/// layer lets any certificate through (still checking the server holds its key), and the
+/// certificate is then checked against the one trusted before (`trust::check`) before any
+/// login is sent. See `vencrypt`.
 #[derive(Debug)]
-struct AnyCert(Arc<rustls::crypto::CryptoProvider>);
+struct CheckedAfterHandshake(Arc<rustls::crypto::CryptoProvider>);
 
-impl rustls::client::danger::ServerCertVerifier for AnyCert {
+impl rustls::client::danger::ServerCertVerifier for CheckedAfterHandshake {
     fn verify_server_cert(
         &self,
         _: &rustls::pki_types::CertificateDer<'_>,
@@ -303,12 +319,12 @@ fn tls_connector() -> Result<tokio_rustls::TlsConnector> {
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
+        .with_custom_certificate_verifier(Arc::new(CheckedAfterHandshake(provider)))
         .with_no_client_auth();
     Ok(tokio_rustls::TlsConnector::from(Arc::new(config)))
 }
 
-pub async fn vencrypt(mut rd: Rd<BoxR>, mut w: BoxW, host: &str, user: &str, pass: &str) -> Result<Upgraded> {
+pub async fn vencrypt(mut rd: Rd<BoxR>, mut w: BoxW, host: &str, user: &str, pass: &str, expect: &Expect<'_>) -> Result<Upgraded> {
     let major = rd.u8().await?;
     let minor = rd.u8().await?;
     if (major, minor) < (0, 2) {
@@ -350,6 +366,14 @@ pub async fn vencrypt(mut rd: Rd<BoxR>, mut w: BoxW, host: &str, user: &str, pas
     let name = rustls::pki_types::ServerName::try_from(host.to_string())
         .unwrap_or_else(|_| rustls::pki_types::ServerName::try_from("vnc").unwrap().to_owned());
     let tls = tls_connector()?.connect(name, stream).await.context("TLS handshake failed")?;
+    // Is this the certificate we trusted before? Checked before any login is sent.
+    let cert = tls
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|c| c.first())
+        .ok_or_else(|| anyhow!("The server didn't present a certificate"))?;
+    trust::check(expect.endpoint, Kind::Tls, &trust::fingerprint(cert.as_ref()), expect.approved)?;
     let (r, tw) = tokio::io::split(tls);
     let mut rd = Rd::new(Box::new(r) as BoxR);
     rd.total = total;
@@ -378,21 +402,26 @@ pub async fn vencrypt(mut rd: Rd<BoxR>, mut w: BoxW, host: &str, user: &str, pas
 mod tests {
     use super::*;
 
-    /// A fake RSA-AES server speaking TigerVNC's side of the exchange.
-    #[tokio::test]
-    async fn rsa_aes_roundtrip() {
+    fn server_msg(key: &RsaPrivateKey) -> Vec<u8> {
+        let pubk = RsaPublicKey::from(key);
+        key_message(1024, &pubk.n().to_bytes_be(), &pubk.e().to_bytes_be())
+    }
+
+    /// A fake RSA-AES server speaking TigerVNC's side of the exchange. Logs the client in,
+    /// or, when the client refuses its key, checks that the client sent nothing at all.
+    async fn login(key: RsaPrivateKey, ep: &str, approved: Option<&str>) -> Result<()> {
         let (client, server) = tokio::io::duplex(1 << 16);
         let (cr, cw) = tokio::io::split(client);
         let (sr, mut sw) = tokio::io::split(server);
 
         let srv = tokio::spawn(async move {
-            let key = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
-            let pubk = RsaPublicKey::from(&key);
-            let server_msg = key_message(1024, &pubk.n().to_bytes_be(), &pubk.e().to_bytes_be());
+            let server_msg = server_msg(&key);
             sw.write_all(&server_msg).await.unwrap();
 
             let mut rd = Rd::new(Box::new(sr) as BoxR);
-            let cbits = rd.u32().await.unwrap();
+            let Ok(cbits) = rd.u32().await else {
+                return None; // the client hung up without sending a byte
+            };
             let size = (cbits as usize).div_ceil(8);
             let cn = rd.bytes(size).await.unwrap();
             let ce = rd.bytes(size).await.unwrap();
@@ -425,12 +454,118 @@ mod tests {
             assert_eq!((user.as_slice(), pass.as_slice()), (&b"pi"[..], &b"raspberry"[..]));
             up.w.write_all(&0u32.to_be_bytes()).await.unwrap(); // SecurityResult OK, encrypted
             up.w.flush().await.unwrap();
-            up
+            Some(up)
         });
 
         let rd = Rd::new(Box::new(cr) as BoxR);
-        let mut up = rsa_aes(rd, Box::new(cw), RA2, "pi", "raspberry").await.expect("login");
-        assert_eq!(up.rd.u32().await.unwrap(), 0);
-        let _srv = srv.await.unwrap();
+        let expect = Expect { endpoint: ep, approved };
+        let result = rsa_aes(rd, Box::new(cw), RA2, "pi", "raspberry", &expect).await;
+        match result {
+            Ok(mut up) => {
+                assert_eq!(up.rd.u32().await.unwrap(), 0);
+                assert!(srv.await.unwrap().is_some());
+                Ok(())
+            }
+            Err(e) => {
+                // Dropping the client's halves closes the pipe: the server must have read nothing.
+                assert!(srv.await.unwrap().is_none(), "the client sent data to an untrusted server");
+                Err(e)
+            }
+        }
+    }
+
+/// A fake VeNCrypt X509Plain server with the given certificate. Returns the login it
+    /// received, or None when the client hung up without sending one.
+    async fn tls_login(cert: &rcgen::CertifiedKey, ep: &str, approved: Option<&str>) -> Result<()> {
+        let (client, mut server) = tokio::io::duplex(1 << 16);
+        let cert_der = cert.cert.der().clone();
+        let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into());
+        let srv = tokio::spawn(async move {
+            server.write_all(&[0, 2]).await.unwrap();
+            let mut v = [0u8; 2];
+            server.read_exact(&mut v).await.unwrap();
+            server.write_all(&[0, 1]).await.unwrap(); // version OK; one subtype:
+            server.write_all(&X509_PLAIN.to_be_bytes()).await.unwrap();
+            let mut chosen = [0u8; 4];
+            server.read_exact(&mut chosen).await.unwrap();
+            server.write_all(&[1]).await.unwrap();
+            #[allow(deprecated)] // ring, as in the client (see tls_config)
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let config = rustls::ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert_der], key_der)
+                .unwrap();
+            let Ok(mut tls) = tokio_rustls::TlsAcceptor::from(Arc::new(config)).accept(server).await else {
+                return None;
+            };
+            let mut lens = [0u8; 8];
+            tls.read_exact(&mut lens).await.ok()?;
+            let ul = u32::from_be_bytes(lens[..4].try_into().unwrap()) as usize;
+            let pl = u32::from_be_bytes(lens[4..].try_into().unwrap()) as usize;
+            let mut login = vec![0u8; ul + pl];
+            tls.read_exact(&mut login).await.ok()?;
+            Some(login)
+        });
+        let (cr, cw) = tokio::io::split(client);
+        let expect = Expect { endpoint: ep, approved };
+        let result = vencrypt(Rd::new(Box::new(cr) as BoxR), Box::new(cw), "vnc", "pi", "raspberry", &expect).await;
+        match result {
+            Ok(up) => {
+                // Keep our end open until the server has read everything.
+                let got = srv.await.unwrap();
+                drop(up);
+                assert_eq!(got.as_deref(), Some(&b"piraspberry"[..]));
+                Ok(())
+            }
+            Err(e) => {
+                assert!(srv.await.unwrap().is_none(), "the login was sent to an untrusted server");
+                Err(e)
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn vencrypt_trust_on_first_use() {
+        let ep = "vencrypt-test:5900";
+        let cert = rcgen::generate_simple_self_signed(vec!["vnc".into()]).unwrap();
+        let fp = trust::fingerprint(cert.cert.der());
+
+        // Unknown certificate: refused after TLS, before the login, with its fingerprint.
+        let err = tls_login(&cert, ep, None).await.unwrap_err().to_string();
+        assert!(err.starts_with(trust::MARKER) && err.contains(&fp), "{err}");
+        // Approved: the login goes through, and the certificate is remembered.
+        tls_login(&cert, ep, Some(&fp)).await.expect("login after approval");
+        tls_login(&cert, ep, None).await.expect("login with the remembered certificate");
+
+        // A new certificate at the same address is refused, naming the old one; an approval of
+        // the old fingerprint doesn't let the new one through.
+        let other = rcgen::generate_simple_self_signed(vec!["vnc".into()]).unwrap();
+        let err = tls_login(&other, ep, Some(&fp)).await.unwrap_err().to_string();
+        assert!(err.contains(&format!("\"previous\":\"{fp}\"")), "{err}");
+        // Approving the new one replaces the old.
+        let new_fp = trust::fingerprint(other.cert.der());
+        tls_login(&other, ep, Some(&new_fp)).await.expect("login after approving the new certificate");
+        assert!(tls_login(&cert, ep, None).await.is_err(), "the old certificate is no longer trusted");
+    }
+
+    #[tokio::test]
+    async fn rsa_aes_trust_on_first_use() {
+        let ep = "rsa-aes-test:5900";
+        let key = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
+        let fp = trust::fingerprint(&server_msg(&key));
+
+        // First time: refused before anything is sent, with the key's fingerprint.
+        let err = login(key.clone(), ep, None).await.unwrap_err().to_string();
+        assert!(err.starts_with(trust::MARKER) && err.contains(&fp), "{err}");
+        // Approved: logs in, and remembers it.
+        login(key.clone(), ep, Some(&fp)).await.expect("login after approval");
+        login(key, ep, None).await.expect("login with the remembered key");
+
+        // A different key at the same address is refused, naming the old one.
+        let other = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
+        let err = login(other, ep, None).await.unwrap_err().to_string();
+        assert!(err.contains(&format!("\"previous\":\"{fp}\"")), "{err}");
     }
 }
