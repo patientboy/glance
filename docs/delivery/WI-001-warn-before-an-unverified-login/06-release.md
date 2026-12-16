@@ -1,6 +1,6 @@
 # WI-001 Release: Warn before an unverified login
 
-Gate: READY TO MERGE (pull request #9; merge after #8, before #10; nothing tagged or released)
+Gate: MERGED (pull request #9 into main as 6137c97, after #8 as 3f698b2; all six checks green on ff5c779 including the macOS, Android and iOS builds; nothing tagged or released)
 
 Pull request #9 on patientboy/glance, branch `wi-001-warn-unverified-login` at `8b92718`, base
 `foundation/operating-model-and-trust` (#8). Stacked: #8 (base `main`) ← #9 ← #10 (WI-002).

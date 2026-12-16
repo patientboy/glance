@@ -6,7 +6,7 @@
       "id": "WI-001",
       "title": "Warn before an unverified login",
       "track": "standard",
-      "stage": "release",
+      "stage": "done",
       "folder": "WI-001-warn-before-an-unverified-login",
       "opened": "2026-12-15T19:17:47",
       "manifest": {
@@ -108,6 +108,11 @@
           "at": "2026-12-15T21:18:29",
           "from": "verify",
           "to": "release"
+        },
+        {
+          "at": "2026-12-16T06:24:13",
+          "from": "release",
+          "to": "done"
         }
       ]
     },

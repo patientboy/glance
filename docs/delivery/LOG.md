@@ -14,3 +14,7 @@
 - 2026-12-15 21:37:40 WI-002 ux -> implement
 - 2026-12-15 21:45:46 WI-002 implement -> verify
 - 2026-12-15 21:50:04 WI-002 verify -> release
+- 2026-12-16 06:24:13 WI-002 parked at release
+- 2026-12-16 06:24:13 WI-001 resumed
+- 2026-12-16 06:24:13 WI-001 release -> done
+- 2026-12-16 06:24:13 WI-002 resumed
