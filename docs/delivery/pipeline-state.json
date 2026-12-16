@@ -120,7 +120,7 @@
       "id": "WI-002",
       "title": "Genome palette, extra colours and new icons",
       "track": "standard",
-      "stage": "release",
+      "stage": "done",
       "folder": "WI-002-genome-palette-extra-colours-and-new-ico",
       "opened": "2026-12-15T21:19:24",
       "manifest": {
@@ -222,6 +222,11 @@
           "at": "2026-12-15T21:50:04",
           "from": "verify",
           "to": "release"
+        },
+        {
+          "at": "2026-12-16T22:19:40",
+          "from": "release",
+          "to": "done"
         }
       ]
     }

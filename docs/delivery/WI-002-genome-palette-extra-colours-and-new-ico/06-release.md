@@ -1,6 +1,6 @@
 # WI-002 Release: Genome palette, extra colours and new icons
 
-Gate: READY TO MERGE, once the Build workflow passes on #10 after it is retargeted to `main` (merge after #9; do not tag before that run)
+Gate: MERGED (pull request #10 into main as 759b451, after #9; all six checks green on f827e79 including the macOS, Android and iOS builds; released as v0.5.0)
 
 Pull request #10 on patientboy/glance, branch `wi-002-genome-palette-icons` at `341d581`, base
 `wi-001-warn-unverified-login` (#9). Stacked: #8 (base `main`) ← #9 ← #10. Not merged. Results
@@ -73,3 +73,14 @@ icons written into `gen/...`. Only a Build run can show that.
 4. Risks: the phone icon step has never run in CI; if it fails, the Android and iOS jobs fail (and a
    tag build would publish nothing). Desktop users updating in place may see the old icon until the
    OS refreshes its icon cache. Not tried in the real Tauri window or at high DPI. Linux untested.
+
+## Merged and released (2026-12-16)
+- Merged: #8 as 3f698b2, #9 as 6137c97, #10 as 759b451 (merge commits), each after its full CI passed.
+- Security condition SEC-2 closed: the #10 Build logs show 25 Android launcher icons and 18 iOS app
+  icons written after `init --ci` created the projects under `src-tauri/gen/`.
+- Tagged `v0.5.0` on 759b451 with the owner's approval. The macOS job twice got no GitHub Mac runner
+  ("not acquired by Runner"; capacity, not code), so Publish skipped; the third rerun of the same run
+  passed and published "Glance 0.5.0" with the Windows installer, macOS .dmg and updater bundle,
+  Android .apk, unsigned iOS .ipa, signatures and `latest.json` (version 0.5.0 for Windows and both
+  macOS architectures, read back from the live release).
+- Still not tried on a real Mac, phone, high-DPI screen or Linux; the tray icon is unseen.
