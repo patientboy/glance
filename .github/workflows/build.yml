@@ -174,6 +174,11 @@ jobs:
       - name: Generate Android project
         run: npx tauri android init --ci
 
+      # init --ci writes Tauri's template icon; replace it with Glance's from the one source
+      # (ADR-002). Uses the locked CLI from npm ci; a failure fails the job.
+      - name: Generate Android app icons
+        run: npx tauri icon src-tauri/icons/source/icon.json
+
       # Caches Gradle and its downloads between runs (Maven Central sometimes rate-limits runners).
       - uses: gradle/actions/setup-gradle@v4
 
@@ -244,6 +249,11 @@ jobs:
 
       - name: Generate Xcode project
         run: npx tauri ios init --ci
+
+      # init --ci writes Tauri's template icon; replace it with Glance's from the one source
+      # (ADR-002). Uses the locked CLI from npm ci; a failure fails the job.
+      - name: Generate iOS app icons
+        run: npx tauri icon src-tauri/icons/source/icon.json
 
       # No Apple Developer account: build for devices without code signing. The .ipa can be
       # signed with a free Apple ID at install time (AltStore / Sideloadly).

@@ -8,7 +8,9 @@
     "build": "tsc && vite build",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
-    "test:pipeline": "node --test .claude/pipeline/pipeline.test.mjs"
+    "test:pipeline": "node --test .claude/pipeline/pipeline.test.mjs",
+    "check:style": "node scripts/check-style.mjs",
+    "test:style": "node --test scripts/check-style.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

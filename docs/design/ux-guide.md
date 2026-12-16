@@ -24,7 +24,7 @@ review settles get a line here.
 `--body`, `--muted`, `--faint`, `--accent`, `--ok`, `--err`, `--offline`, `--float`,
 `--shadow-color`. Components use tokens only.
 
-## Genome reference: token mapping (proposed, not yet applied)
+## Genome reference: token mapping (adopted by WI-002; final values in "Palette" below)
 
 Inspected read-only from the `genome-site` repository at commit `941132f` (`src/index.css`,
 `components.json`, `src/components/ui/button.tsx`, `badge.tsx`, `site/layout.tsx`). It is shadcn/ui
@@ -49,5 +49,48 @@ are reused, no assets or code.
 | control sizes | buttons `h-8` (32 px), small `h-7`, icon `size-8` | | | matches a dense native tool |
 | labels | `.eyebrow`: mono, 11 px, uppercase, 0.14em tracking, muted | | | section labels in lists and settings |
 
-Open decision for the owner (UX-01): this moves Glance from its blue accent to a monochrome palette
-with one orange-red signal colour. The current app icon and header are blue.
+The owner chose to switch (WI-002). Where this table and "Palette" differ, "Palette" wins
+(focus offset 2 px, not 3; Light and Dark `--err` and Light `--warn` adjusted for hue distance).
+
+## Palette (settled in the WI-002 UX review; "as built" once WI-002 ships)
+
+Neutrals are Genome's (zero chroma). One signal colour, `--accent` `#fa3603`
+(oklch 0.64 0.235 33), the same in both themes. Four status colours, each with a `-tint` token
+(12 % alpha Light, 14 % Dark), sit at one lightness band per theme and below the signal's chroma
+so they read as one family; hues are spread so warn, signal and err differ by hue, not only
+lightness.
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--ok` | `#12773d` (0.50 0.125 152) | `#67cd87` (0.77 0.14 152) | connected, done, sharing |
+| `--warn` | `#955e00` (0.53 0.115 70) | `#f2b33d` (0.806 0.147 79) | caution, identity questions |
+| `--err` / `--on-err` | `#c30839` (0.52 0.205 18) / `#ffffff` | `#f67082` (0.71 0.165 14) / `#0a0a0a` | failures, destructive buttons |
+| `--info` | `#2b6ea1` (0.52 0.105 245) | `#7cb8ea` (0.76 0.095 245) | update available, neutral notices |
+| `--primary` / `--primary-text` | `#000000` / `#ffffff` | `#e5e5e5` / `#171717` | primary buttons, latched modifiers, checkboxes |
+
+Rules: every status colour meets 4.5:1 on panel, field and its own tint; signal is never text
+(3.75:1 on white) and appears only as the focus ring, the active tab bar, the drop-zone border,
+the remote bell flash and the app mark. Hover, selection fills, toggles, links, spinners and
+progress are neutral. A new hue is added only for a meaning, at the same lightness band, at least
+0.075 OKLab from every status colour and from signal. Contrast table:
+`docs/delivery/WI-002-genome-palette-extra-colours-and-new-ico/04-ux-review.md`.
+
+## Focus and motion
+
+- `:focus-visible`: 2 px signal outline, offset 2 px, on every control; inset (offset -2 px)
+  inside clipping containers; never on the remote screen canvas.
+- Toggle buttons expose `aria-pressed` as well as the pressed fill.
+- `prefers-reduced-motion: reduce`: no scaling or rotation; dialogs fade; spinners pulse
+  opacity; the remote bell shows a static flash.
+
+## Icons
+
+- In-app: inline SVG, 24 x 24 grid, 2 px padding, stroke 2, round caps and joins,
+  `currentColor`, no fill, no `<text>`. Rendered stroke 1.4-1.8 px: raise `stroke-width` for
+  icons shown below 16 px (2.4 at 14 px). Title-bar caption glyphs: 12 grid at 11 px, stroke 1.1
+  (renders 1 px). One glyph per meaning, one meaning per glyph. Drawn as originals in a
+  Lucide-like style; no copied path data.
+- App icon: near-black rounded tile (macOS grid: 824 at 100, radius 184), white screen frame
+  with stand, one signal disc. Android foreground: the mark at 0.72 scale inside the 66 dp safe
+  circle on `#0a0a0a`. Concept:
+  `docs/delivery/WI-002-genome-palette-extra-colours-and-new-ico/app-icon-concept.svg`.

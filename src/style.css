@@ -1,26 +1,40 @@
+/* Colour tokens: Genome's neutral palette with one signal colour (WI-002; docs/design/ux-guide.md
+   "Palette"). Written as sRGB hex/rgba so every webview parses them; the oklch source is in the
+   comment beside each. Components use these tokens only; `npm run check:style` enforces it. */
 :root {
-  --bg: #0f1115;
-  --panel: #151821;
-  --card: #1a1e28;
-  --card-hover: #212635;
-  --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.13);
-  --text: #e8eaf0;
-  --muted: #8b93a7;
-  --accent: #6d8bff;
-  --accent-2: #4b5bd6;
-  --ok: #3ecf8e;
-  --err: #ff7a7a;
-  --warn: #f2b33d;
+  /* Dark (also the default). */
+  --bg: #0a0a0a; /* oklch(0.145 0 0) */
+  --panel: #171717; /* oklch(0.205 0 0) */
+  --card: #171717; /* oklch(0.205 0 0) */
+  --card-hover: #262626; /* oklch(0.269 0 0) */
+  --field: #262626; /* oklch(0.269 0 0) */
+  --raised: #404040; /* oklch(0.371 0 0): the selected segment on --field */
+  --border: rgba(255, 255, 255, 0.1); /* oklch(1 0 0 / 10%) */
+  --border-strong: rgba(255, 255, 255, 0.16); /* oklch(1 0 0 / 16%) */
+  --tint: rgba(255, 255, 255, 0.06); /* oklch(1 0 0 / 6%) */
+  --tint-strong: rgba(255, 255, 255, 0.1); /* oklch(1 0 0 / 10%) */
+  --text: #fafafa; /* oklch(0.985 0 0) */
+  --body: #d4d4d4; /* oklch(0.87 0 0) */
+  --muted: #a1a1a1; /* oklch(0.708 0 0) */
+  --faint: #525252; /* oklch(0.439 0 0): separators only, never text */
+  --offline: #737373; /* oklch(0.556 0 0): status dot */
+  --primary: #e5e5e5; /* oklch(0.922 0 0) */
+  --primary-text: #171717; /* oklch(0.205 0 0) */
+  --accent: #fa3603; /* oklch(0.64 0.235 33): signal, never text */
+  --ok: #67cd87; /* oklch(0.77 0.14 152) */
+  --ok-tint: rgba(103, 205, 135, 0.14);
+  --warn: #f2b33d; /* oklch(0.806 0.147 79) */
   --warn-tint: rgba(242, 179, 61, 0.14);
-  --field: #0c0e13;
-  --tint: rgba(255, 255, 255, 0.06);
-  --tint-strong: rgba(255, 255, 255, 0.1);
-  --offline: #555b6b;
-  --float: rgba(21, 24, 33, 0.88);
-  --float-solid: rgba(21, 24, 33, 0.96);
-  --body: #c4c9d6;
-  --faint: #5d6478;
+  --err: #f67082; /* oklch(0.71 0.165 14) */
+  --err-tint: rgba(246, 112, 130, 0.14);
+  --on-err: #0a0a0a; /* oklch(0.145 0 0) */
+  --info: #7cb8ea; /* oklch(0.76 0.095 245) */
+  --info-tint: rgba(124, 184, 234, 0.14);
+  --overlay: rgba(0, 0, 0, 0.6); /* dialog scrims */
+  --overlay-strong: rgba(0, 0, 0, 0.72); /* scrims over the remote screen, both themes */
+  --on-overlay: #fafafa; /* oklch(0.985 0 0): words on --overlay-strong, both themes */
+  --float: rgba(23, 23, 23, 0.88); /* --panel at 88% */
+  --float-solid: rgba(23, 23, 23, 0.96); /* --panel at 96% */
   --shadow-color: rgba(0, 0, 0, 0.55);
   --radius: 12px;
   color-scheme: dark;
@@ -31,29 +45,37 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #f4f5f8;
-  --panel: #ffffff;
-  --card: #ffffff;
-  --card-hover: #f0f2f7;
-  --border: rgba(15, 20, 40, 0.09);
-  --border-strong: rgba(15, 20, 40, 0.16);
-  --text: #161a23;
-  --muted: #5f6678;
-  --accent: #4b63e6;
-  --accent-2: #3a4fd0;
-  --ok: #1f9d68;
-  --err: #d64545;
-  --warn: #b45309;
-  --warn-tint: rgba(180, 83, 9, 0.12);
-  --field: #f3f4f8;
-  --tint: rgba(15, 20, 40, 0.05);
-  --tint-strong: rgba(15, 20, 40, 0.09);
-  --offline: #b4b9c6;
-  --float: rgba(255, 255, 255, 0.9);
-  --float-solid: rgba(255, 255, 255, 0.97);
-  --body: #3a4152;
-  --faint: #a3a9b8;
-  --shadow-color: rgba(20, 25, 45, 0.18);
+  --bg: #ffffff; /* oklch(1 0 0) */
+  --panel: #ffffff; /* oklch(1 0 0) */
+  --card: #ffffff; /* oklch(1 0 0) */
+  --card-hover: #f3f3f3; /* oklch(0.965 0 0) */
+  --field: #f3f3f3; /* oklch(0.965 0 0) */
+  --raised: #ffffff; /* oklch(1 0 0): the selected segment on --field */
+  --border: #dedede; /* oklch(0.9 0 0) */
+  --border-strong: rgba(0, 0, 0, 0.18); /* oklch(0 0 0 / 18%) */
+  --tint: rgba(0, 0, 0, 0.04); /* oklch(0 0 0 / 4%) */
+  --tint-strong: rgba(0, 0, 0, 0.07); /* oklch(0 0 0 / 7%) */
+  --text: #161616; /* oklch(0.2 0 0) */
+  --body: #2e2e2e; /* oklch(0.3 0 0) */
+  --muted: #555555; /* oklch(0.45 0 0) */
+  --faint: #b5b5b5; /* oklch(0.78 0 0): separators only, never text */
+  --offline: #8f8f8f; /* oklch(0.65 0 0): status dot */
+  --primary: #000000; /* oklch(0 0 0) */
+  --primary-text: #ffffff; /* oklch(1 0 0) */
+  --accent: #fa3603; /* oklch(0.64 0.235 33): signal, never text */
+  --ok: #12773d; /* oklch(0.5 0.125 152) */
+  --ok-tint: rgba(18, 119, 61, 0.12);
+  --warn: #955e00; /* oklch(0.53 0.115 70) */
+  --warn-tint: rgba(149, 94, 0, 0.12);
+  --err: #c30839; /* oklch(0.52 0.205 18) */
+  --err-tint: rgba(195, 8, 57, 0.12);
+  --on-err: #ffffff; /* oklch(1 0 0) */
+  --info: #2b6ea1; /* oklch(0.52 0.105 245) */
+  --info-tint: rgba(43, 110, 161, 0.12);
+  --overlay: rgba(0, 0, 0, 0.35); /* dialog scrims */
+  --float: rgba(255, 255, 255, 0.94); /* --panel at 94%: keeps the focus ring 3:1 over a black remote screen */
+  --float-solid: rgba(255, 255, 255, 0.97); /* --panel at 97% */
+  --shadow-color: rgba(0, 0, 0, 0.12);
   color-scheme: light;
 }
 
@@ -74,13 +96,25 @@ svg {
   height: 18px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .hidden {
   display: none !important;
+}
+/* Read by screen readers, not shown (e.g. the toast live region). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .muted {
   color: var(--muted);
@@ -115,21 +149,19 @@ button {
   background: var(--card-hover);
 }
 .btn.primary {
-  background: linear-gradient(180deg, var(--accent), var(--accent-2));
-  border-color: transparent;
+  background: var(--primary);
+  border-color: var(--primary);
   font-weight: 600;
-  color: #fff;
+  color: var(--primary-text);
 }
 .btn.danger {
   background: var(--err);
   border-color: var(--err);
-  color: var(--bg);
+  color: var(--on-err);
 }
-.btn.danger:hover {
-  filter: brightness(1.08);
-}
-.btn.primary:hover {
-  filter: brightness(1.08);
+.btn.primary:hover:not(:disabled),
+.btn.danger:hover:not(:disabled) {
+  opacity: 0.88;
 }
 .btn:disabled {
   opacity: 0.6;
@@ -162,12 +194,7 @@ input:not([type="checkbox"]) {
   border-radius: 8px;
   border: 1px solid var(--border-strong);
   background: var(--field);
-  outline: none;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-input:not([type="checkbox"]):focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(109, 139, 255, 0.2);
+  transition: border-color 0.15s;
 }
 
 /* ───────── Home ───────── */
@@ -282,10 +309,6 @@ input:not([type="checkbox"]):focus {
   background: var(--tint);
   color: var(--muted);
 }
-.card-icon.mac {
-  background: rgba(109, 139, 255, 0.14);
-  color: var(--accent);
-}
 .card-icon svg {
   width: 22px;
   height: 22px;
@@ -320,7 +343,7 @@ input:not([type="checkbox"]):focus {
 }
 .dot.on {
   background: var(--ok);
-  box-shadow: 0 0 0 3px rgba(62, 207, 142, 0.15);
+  box-shadow: 0 0 0 3px var(--ok-tint);
 }
 
 .card-remove {
@@ -357,7 +380,7 @@ input:not([type="checkbox"]):focus {
   color: var(--muted);
 }
 .tag.ok {
-  background: rgba(62, 207, 142, 0.13);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 .tag.dim {
@@ -396,7 +419,7 @@ dialog[open] {
   animation: pop 0.16s ease-out;
 }
 dialog::backdrop {
-  background: rgba(5, 6, 10, 0.6);
+  background: var(--overlay);
   backdrop-filter: blur(4px);
 }
 
@@ -416,8 +439,8 @@ dialog::backdrop {
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  background: rgba(109, 139, 255, 0.14);
-  color: var(--accent);
+  background: var(--field);
+  color: var(--text);
 }
 .dlg-icon svg {
   width: 22px;
@@ -451,9 +474,9 @@ dialog::backdrop {
   color: var(--muted);
 }
 .segmented button.active {
-  background: var(--card-hover);
+  background: var(--raised);
   color: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 1px 3px var(--shadow-color);
 }
 
 .check {
@@ -465,7 +488,7 @@ dialog::backdrop {
   cursor: pointer;
 }
 .check input {
-  accent-color: var(--accent);
+  accent-color: var(--primary);
   width: 16px;
   height: 16px;
 }
@@ -474,8 +497,8 @@ dialog::backdrop {
   margin-top: 14px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(255, 122, 122, 0.1);
-  border: 1px solid rgba(255, 122, 122, 0.25);
+  background: var(--err-tint);
+  border: 1px solid var(--err-tint);
   color: var(--err);
   font-size: 13px;
   user-select: text;
@@ -491,7 +514,7 @@ dialog::backdrop {
 /* ───────── Session ───────── */
 
 #session {
-  background: #000;
+  background: #000; /* the remote screen's own black, not a theme colour (allowlisted) */
 }
 
 #stage {
@@ -560,9 +583,10 @@ dialog::backdrop {
   background: var(--tint);
   color: var(--text);
 }
-.tb-btn.toggle.on {
-  background: rgba(109, 139, 255, 0.16);
-  color: var(--accent);
+.tb-btn.toggle.on,
+.tb-btn[aria-pressed="true"] {
+  background: var(--tint-strong);
+  color: var(--text);
 }
 .tb-title {
   display: flex;
@@ -642,10 +666,11 @@ dialog::backdrop {
   color: var(--text);
   font-size: 15px;
 }
-#kbd-bar button.on {
-  background: rgba(109, 139, 255, 0.25);
-  border-color: var(--accent);
-  color: #fff;
+#kbd-bar button.on,
+#kbd-bar button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-text);
 }
 
 .mobile #toolbar {
@@ -663,8 +688,8 @@ dialog::backdrop {
   overflow: hidden;
 }
 #tb-kbd.on {
-  background: rgba(109, 139, 255, 0.16);
-  color: var(--accent);
+  background: var(--tint-strong);
+  color: var(--text);
 }
 .mobile .topbar {
   padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
@@ -685,7 +710,7 @@ dialog {
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgba(5, 6, 10, 0.72);
+  background: var(--overlay-strong);
   backdrop-filter: blur(6px);
   z-index: 20;
 }
@@ -716,7 +741,7 @@ dialog {
   margin: 0 auto 14px;
   border-radius: 50%;
   border: 3px solid var(--tint-strong);
-  border-top-color: var(--accent);
+  border-top-color: var(--text);
   animation: spin 0.8s linear infinite;
 }
 
@@ -734,6 +759,16 @@ dialog {
 @keyframes bell {
   from {
     box-shadow: inset 0 0 0 4px var(--accent);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
   }
 }
 
@@ -758,13 +793,15 @@ dialog {
 }
 a,
 button.link {
-  color: var(--accent);
-  text-decoration: none;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
   cursor: pointer;
 }
 a:hover,
 button.link:hover {
-  text-decoration: underline;
+  color: var(--muted);
 }
 button.link {
   padding: 0;
@@ -819,8 +856,8 @@ dialog#guide[open] {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: rgba(109, 139, 255, 0.16);
-  color: var(--accent);
+  background: var(--field);
+  color: var(--text);
   font-size: 11.5px;
   font-weight: 700;
 }
@@ -928,7 +965,7 @@ dialog#settings {
   color: var(--ok);
 }
 .upd-status.new {
-  color: var(--accent);
+  color: var(--info);
 }
 .upd-status.err {
   color: var(--err);
@@ -953,12 +990,12 @@ dialog#settings {
   align-items: center;
   gap: 12px;
   padding: 8px 16px 8px 28px;
-  background: rgba(109, 139, 255, 0.12);
-  border-bottom: 1px solid rgba(109, 139, 255, 0.28);
+  background: var(--info-tint);
+  border-bottom: 1px solid var(--border);
   font-size: 13px;
 }
 .update-banner > svg {
-  color: var(--accent);
+  color: var(--info);
   flex: none;
 }
 .update-banner #update-text {
@@ -976,7 +1013,7 @@ dialog#settings {
   z-index: 50;
   display: grid;
   place-items: center;
-  background: rgba(5, 6, 10, 0.72);
+  background: var(--overlay);
   backdrop-filter: blur(6px);
 }
 #updating.hidden {
@@ -992,16 +1029,8 @@ dialog#settings {
 .progress > div {
   width: 0;
   height: 100%;
-  background: var(--accent);
+  background: var(--text);
   transition: width 0.2s;
-}
-:root[data-theme="light"] .segmented button.active {
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(20, 25, 45, 0.18);
-}
-:root[data-theme="light"] dialog::backdrop,
-:root[data-theme="light"] #updating {
-  background: rgba(30, 35, 50, 0.35);
 }
 
 /* ───────── Window chrome (no system title bar) ───────── */
@@ -1042,6 +1071,7 @@ dialog#settings {
   background: var(--tint-strong);
   color: var(--text);
 }
+/* Windows' own close-button red and white glyph (platform convention, allowlisted). */
 .win-btn.close:hover {
   background: #c42b1c;
   color: #fff;
@@ -1084,12 +1114,12 @@ dialog#settings {
   color: var(--text);
 }
 .tag.wake {
-  background: rgba(109, 139, 255, 0.14);
-  color: var(--accent);
+  background: var(--tint-strong);
+  color: var(--text);
   cursor: pointer;
 }
 .tag.wake:hover {
-  background: rgba(109, 139, 255, 0.26);
+  background: var(--field);
 }
 
 .menu {
@@ -1135,10 +1165,10 @@ dialog#settings {
   animation: pop 0.14s ease-out;
 }
 .toast.ok {
-  border-color: rgba(62, 207, 142, 0.45);
+  border-color: var(--ok);
 }
 .toast.err {
-  border-color: rgba(255, 122, 122, 0.5);
+  border-color: var(--err);
   color: var(--err);
 }
 
@@ -1150,7 +1180,7 @@ dialog#settings {
   place-items: center;
   border: 2px dashed var(--accent);
   border-radius: 16px;
-  background: rgba(10, 12, 20, 0.55);
+  background: var(--overlay-strong);
   backdrop-filter: blur(3px);
   pointer-events: none;
 }
@@ -1159,12 +1189,12 @@ dialog#settings {
 }
 .drop-card {
   text-align: center;
-  color: #e8eaf0;
+  color: var(--on-overlay);
 }
 .drop-card svg {
   width: 40px;
   height: 40px;
-  color: var(--accent);
+  color: var(--on-overlay);
 }
 .drop-card h3 {
   margin: 10px 0 4px;
@@ -1238,11 +1268,11 @@ kbd {
 
 /* Share this computer */
 .share-banner {
-  background: rgba(46, 204, 113, 0.12);
-  border-bottom-color: rgba(46, 204, 113, 0.3);
+  background: var(--ok-tint);
+  border-bottom-color: var(--border);
 }
 .share-banner > svg {
-  color: #2ecc71;
+  color: var(--ok);
 }
 .share-banner #share-text {
   flex: 1;
@@ -1316,6 +1346,7 @@ kbd {
   overflow: hidden;
 }
 .tab {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1338,6 +1369,17 @@ kbd {
   background: var(--tint-strong);
   color: var(--text);
 }
+/* The active tab marker: one of the few places the signal colour appears. */
+.tab.active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
 .tab-icon {
   display: flex;
   flex: none;
@@ -1345,6 +1387,7 @@ kbd {
 .tab-icon svg {
   width: 14px;
   height: 14px;
+  stroke-width: 2.4; /* renders about 1.4 px at 14 px */
 }
 .tab-name {
   flex: 1;
@@ -1385,6 +1428,7 @@ kbd {
 .tab-x svg {
   width: 10px;
   height: 10px;
+  stroke-width: 1.4; /* 12 px grid */
 }
 .tab-new {
   display: grid;
@@ -1424,8 +1468,18 @@ dialog#trust {
   margin: 0 0 14px;
   line-height: 1.5;
 }
+/* A changed identity is a caution (--warn), never --err or signal (ux-guide). The tile holds
+   two glyphs: a plain shield (new server) and a shield with an exclamation (changed). */
 #trust.changed .dlg-icon {
-  color: var(--err);
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+#trust .i-trust-changed,
+#trust.changed .i-trust-new {
+  display: none;
+}
+#trust.changed .i-trust-changed {
+  display: block;
 }
 .fp-row {
   display: grid;
@@ -1456,9 +1510,44 @@ dialog#unverified { width: 480px; }
 #unverified .dlg-actions { flex-wrap: wrap; }
 #unverified-sub { word-break: break-all; }
 
-/* A visible keyboard focus ring in the identity questions (the rest of the app: UX-06). */
-#unverified :focus-visible,
-#trust :focus-visible {
+/* ───────── Keyboard focus (FR-8) ───────── */
+/* A visible ring on every control, the identity dialogs included. */
+:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+/* Inside clipping containers the ring is drawn inward so it is not cut off. */
+#tabs :focus-visible,
+#tabbar :focus-visible,
+#kbd-bar :focus-visible {
+  outline-offset: -2px;
+}
+/* Never on the remote screen: a ring there would frame the other machine's desktop. */
+#screen:focus-visible {
+  outline: none;
+}
+
+/* ───────── Reduced motion (FR-9) ───────── */
+/* No scaling, rotation or sliding; busy and the remote bell are still shown. */
+@media (prefers-reduced-motion: reduce) {
+  dialog[open],
+  .menu,
+  .toast {
+    animation: fade 0.12s linear;
+  }
+  .icon-btn.spinning svg,
+  .spinner {
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  #stage.bell {
+    animation: bell 0.3s steps(1);
+  }
+  .card,
+  .card:hover,
+  .card:active {
+    transform: none;
+  }
+  #toolbar {
+    transition: opacity 0.22s ease;
+  }
 }

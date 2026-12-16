@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Android adaptive foreground: the mark alone, scaled by android_fg_scale in icon.json -->
+  <rect x="212" y="244" width="600" height="420" rx="72" fill="none" stroke="#ffffff" stroke-width="72"/>
+    <rect x="392" y="752" width="240" height="64" rx="32" fill="#ffffff"/>
+  <circle cx="700" cy="556" r="52" fill="#fa3603"/>
+</svg>
