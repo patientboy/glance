@@ -137,7 +137,19 @@ impl Rig {
         let ci = clips_in.clone();
         let clip: ClipSink = Arc::new(move |t| ci.lock().unwrap().push(t));
         let (cr, cw) = tokio::io::split(a);
-        let opts = ConnectOptions { host: "test".into(), port: 5900, username: String::new(), password: client_pw.into(), quality, trust: None };
+        // Glance's own server asks for a VNC password: the client's warning is answered up front
+        // (a remembered choice, which holds only for a Tailscale peer).
+        crate::rfb::trust::ack_for_test("test:5900", crate::rfb::trust::Login::Vnc);
+        let opts = ConnectOptions {
+            host: "test".into(),
+            port: 5900,
+            username: String::new(),
+            password: client_pw.into(),
+            quality,
+            trust: None,
+            unverified: None,
+            tailnet: true,
+        };
         let session = rfb::start_on(Box::new(cr), Box::new(cw), opts, sink, clip).await?;
         Ok(Rig { session, events, clips_in, input, canvas: Canvas::default(), seen: 0 })
     }

@@ -54,6 +54,12 @@ pub struct ConnectOptions {
     /// The server identity (fingerprint) the person has just approved, for encrypted logins.
     #[serde(default)]
     pub trust: Option<String>,
+    /// The person's answer to the warning before a login without server identity.
+    #[serde(default)]
+    pub unverified: Option<trust::Proceed>,
+    /// Whether the connected address is a Tailscale one. Set from the socket, never by the app.
+    #[serde(skip)]
+    pub tailnet: bool,
 }
 
 pub enum Out {
@@ -96,6 +102,8 @@ pub async fn start(opts: ConnectOptions, sink: Sink, clip: ClipSink) -> Result<S
         .map_err(|_| anyhow!("Timed out reaching {target}. Is the machine online and Screen Sharing on?"))?
         .with_context(|| format!("Couldn't reach {target}"))?;
     stream.set_nodelay(true)?;
+    let mut opts = opts;
+    opts.tailnet = stream.peer_addr().is_ok_and(|a| trust::is_tailnet(a.ip()));
     let (r, w) = stream.into_split();
     start_on(Box::new(r), Box::new(w), opts, sink, clip).await
 }
@@ -161,6 +169,7 @@ async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions) -> Resu
         )
     };
 
+    let grant: Option<trust::LoginGrant>;
     let chosen: u8 = if minor >= 7 {
         let n = rd.u8().await? as usize;
         if n == 0 {
@@ -181,13 +190,15 @@ async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions) -> Resu
         };
         let has = |t: u8| types.contains(&t);
         let pw = !opts.password.is_empty();
-        // Preference: macOS login, RSA-AES (encrypted), VNC password, VeNCrypt TLS, none.
-        let chosen = if has(30) && !opts.username.is_empty() {
-            30
-        } else if has(secure::RA2_256) && pw {
+        // Preference: RSA-AES (encrypted, the server's key is checked), macOS login, VNC password,
+        // VeNCrypt TLS, none. Encrypted first, so a server offering both is checked rather than
+        // warned about; a failed RSA-AES login is never retried with a weaker one.
+        let chosen = if has(secure::RA2_256) && pw {
             secure::RA2_256
         } else if has(secure::RA2) && pw {
             secure::RA2
+        } else if has(30) && !opts.username.is_empty() {
+            30
         } else if has(2) && pw {
             2
         } else if has(secure::VENCRYPT) && (pw || !has(1)) {
@@ -201,15 +212,20 @@ async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions) -> Resu
         } else {
             bail!("No supported login method (server offers security types {types:?})")
         };
+        // A login without server identity goes only with the person's say-so (checked before
+        // even naming the login to the server).
+        grant = weak_login_grant(chosen, &endpoint, opts)?;
         w.write_all(&[chosen]).await?;
         chosen
     } else {
-        match rd.u32().await? {
+        let t = match rd.u32().await? {
             0 => bail!("Server refused the connection: {}", read_reason(&mut rd).await?),
             t @ (1 | 2) if pinned.is_none() => t as u8,
             t @ (1 | 2) => return Err(downgrade(&[t as u8])),
             t => bail!("Unsupported security type {t}"),
-        }
+        };
+        grant = weak_login_grant(t, &endpoint, opts)?;
+        t
     };
 
     let mut tasks = Vec::new();
@@ -225,11 +241,18 @@ async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions) -> Resu
             (rd, w, tasks) = (up.rd, up.w, up.tasks);
         }
         2 => {
+            // Fails closed: never sent without the person's say-so (see weak_login_grant).
+            if !grant.as_ref().is_some_and(|g| g.login() == trust::Login::Vnc) {
+                bail!("Not connected: this login wasn't approved");
+            }
             let mut challenge = [0u8; 16];
             rd.fill(&mut challenge).await?;
             w.write_all(&auth::vnc_response(&opts.password, &challenge)).await?;
         }
         30 => {
+            if !grant.as_ref().is_some_and(|g| g.login() == trust::Login::Ard) {
+                bail!("Not connected: this login wasn't approved");
+            }
             let generator = rd.u16().await?;
             let key_len = rd.u16().await? as usize;
             if !(16..=1024).contains(&key_len) {
@@ -259,12 +282,23 @@ async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions) -> Resu
     Ok((rd, w, tasks))
 }
 
+/// For a login without server identity (Apple's, VNC password): the person's permission to send
+/// it, or the question for them. Other logins need none.
+fn weak_login_grant(chosen: u8, endpoint: &str, opts: &ConnectOptions) -> Result<Option<trust::LoginGrant>> {
+    let login = match chosen {
+        30 => trust::Login::Ard,
+        2 => trust::Login::Vnc,
+        _ => return Ok(None),
+    };
+    trust::check_login(endpoint, login, opts.unverified.as_ref(), opts.tailnet).map(Some)
+}
+
 /// A reason the server gives in its own words. It's shown to the person, so it must never be
 /// able to pass for Glance's own trust prompt.
 async fn read_reason<R: AsyncRead + Unpin>(rd: &mut Rd<R>) -> Result<String> {
     let n = rd.u32().await? as usize;
     let text = String::from_utf8_lossy(&rd.bytes(n.min(64 * 1024)).await?).into_owned();
-    Ok(text.replace(trust::MARKER.trim_end(), "[removed]"))
+    Ok(text.replace(trust::MARKER.trim_end(), "[removed]").replace(trust::LOGIN_MARKER.trim_end(), "[removed]"))
 }
 
 fn set_pixel_format() -> Vec<u8> {
@@ -653,6 +687,26 @@ mod tests {
     /// Runs the handshake against a fake server that sends `hello`, then records everything
     /// the client sends until it hangs up. Returns the client's error and what it sent.
     async fn handshake_against(ep_host: &str, hello: Vec<u8>) -> (String, Vec<u8>) {
+        let (res, sent) = handshake_with(opts_for(ep_host), hello).await;
+        (res.expect_err("the handshake should have been refused"), sent)
+    }
+
+    fn opts_for(host: &str) -> ConnectOptions {
+        ConnectOptions {
+            host: host.into(),
+            port: 5900,
+            username: "alice".into(),
+            password: "s3cret".into(),
+            quality: Quality::Balanced,
+            trust: None,
+            unverified: None,
+            tailnet: false,
+        }
+    }
+
+    /// Like `handshake_against`, with any options. The fake server never answers a login, so a
+    /// handshake that goes ahead is cut off after a moment: what matters is what the client sent.
+    async fn handshake_with(opts: ConnectOptions, hello: Vec<u8>) -> (Result<(), String>, Vec<u8>) {
         let (client, server) = tokio::io::duplex(1 << 16);
         let (cr, cw) = tokio::io::split(client);
         let (mut sr, mut sw) = tokio::io::split(server);
@@ -662,22 +716,115 @@ mod tests {
             let _ = tokio::time::timeout(Duration::from_secs(5), sr.read_to_end(&mut got)).await;
             (got, sw)
         });
-        let opts = ConnectOptions {
-            host: ep_host.into(),
-            port: 5900,
-            username: "alice".into(),
-            password: "s3cret".into(),
-            quality: Quality::Balanced,
-            trust: None,
-        };
         let sink: Sink = Arc::new(|_| {});
         let clip: ClipSink = Arc::new(|_| {});
-        let err = match start_on(Box::new(cr), Box::new(cw), opts, sink, clip).await {
-            Ok(_) => panic!("the handshake should have been refused"),
-            Err(e) => format!("{e:#}"),
+        let res = match tokio::time::timeout(Duration::from_millis(500), start_on(Box::new(cr), Box::new(cw), opts, sink, clip)).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(format!("{e:#}")),
+            Err(_) => Ok(()), // went ahead and is waiting for the server's answer
         };
         let (got, _sw) = server_task.await.unwrap();
-        (err, got)
+        (res, got)
+    }
+
+    fn hello(version: &[u8], types: &[u8]) -> Vec<u8> {
+        let mut h = version.to_vec();
+        h.push(types.len() as u8);
+        h.extend(types);
+        h
+    }
+
+    fn unverified_json(err: &str) -> serde_json::Value {
+        assert!(err.starts_with(trust::LOGIN_MARKER), "{err}");
+        serde_json::from_str(&err[trust::LOGIN_MARKER.len()..]).unwrap()
+    }
+
+    /// Before a login without server identity (Apple's, VNC password) to a server that never
+    /// proved one, nothing goes past the version: not even the choice of login.
+    #[tokio::test]
+    async fn unverified_login_sends_nothing() {
+        let v38 = b"RFB 003.008\n";
+        // (host, what the server sends, username, the login asked about, the version we answer)
+        type Case<'a> = (&'a str, Vec<u8>, &'a str, &'a str, &'a [u8]);
+        let cases: [Case; 5] = [
+            ("uv-ard", hello(b"RFB 003.889\n", &[30]), "alice", "ard", v38),
+            ("uv-vnc", hello(v38, &[2]), "alice", "vnc", v38),
+            ("uv-vnc-nouser", hello(v38, &[30, 2]), "", "vnc", v38),
+            ("uv-33", [b"RFB 003.003\n".as_slice(), &2u32.to_be_bytes()].concat(), "alice", "vnc", b"RFB 003.003\n"),
+            ("uv-35", [b"RFB 003.005\n".as_slice(), &2u32.to_be_bytes()].concat(), "alice", "vnc", b"RFB 003.003\n"),
+        ];
+        for (host, hello, user, login, version) in cases {
+            let mut opts = opts_for(host);
+            opts.username = user.into();
+            let (res, sent) = handshake_with(opts, hello).await;
+            let err = res.expect_err(host);
+            let json = unverified_json(&err);
+            assert_eq!(json["login"], login, "{host}");
+            assert_eq!(json["endpoint"], format!("{host}:5900"));
+            assert_eq!(json["can_remember"], false, "not a Tailscale address");
+            assert!(!err.contains("s3cret") && !err.contains("alice"), "{err}");
+            assert_eq!(sent, version, "{host}: nothing after the version");
+        }
+    }
+
+    /// "Connect anyway" counts once, only for the login Glance offered at that endpoint.
+    #[tokio::test]
+    async fn connect_anyway_sends_only_for_offered_kind() {
+        let v = b"RFB 003.008\n";
+        let ard = || Some(trust::Proceed { login: trust::Login::Ard, remember: false });
+        let try_with = |p: Option<trust::Proceed>, types: &'static [u8]| {
+            let mut opts = opts_for("anyway");
+            opts.unverified = p;
+            let mut h = hello(v, types);
+            if types.len() == 1 && types[0] == 30 {
+                // Apple's login parameters, so the client can answer if it goes ahead.
+                h.extend(2u16.to_be_bytes());
+                h.extend(16u16.to_be_bytes());
+                h.extend([0xFFu8; 16]);
+                h.extend([0x02u8; 16]);
+            }
+            handshake_with(opts, h)
+        };
+        // An answer nobody asked for counts for nothing.
+        let (res, sent) = try_with(ard(), &[30]).await;
+        assert!(res.is_err() && sent == v);
+        // Now Apple's login has been offered; the server switches to a VNC password: asks again.
+        let (res, sent) = try_with(ard(), &[2]).await;
+        assert_eq!(unverified_json(&res.unwrap_err())["login"], "vnc");
+        assert_eq!(sent, v);
+        // And back to Apple's: the offer is now the VNC one, so asks again.
+        let (res, _) = try_with(ard(), &[30]).await;
+        assert_eq!(unverified_json(&res.unwrap_err())["login"], "ard");
+        // Answering what was offered: Apple's login goes (its type, then the 144-byte reply).
+        let (res, sent) = try_with(ard(), &[30]).await;
+        assert!(res.is_ok());
+        assert_eq!(&sent[..12], v);
+        assert_eq!(sent[12], 30);
+        assert_eq!(sent.len(), 12 + 1 + 128 + 16);
+        // Once: the same answer again doesn't send anything.
+        let (res, sent) = try_with(ard(), &[30]).await;
+        assert!(res.is_err() && sent == v);
+    }
+
+    /// A server offering both RSA-AES and Apple's login gets the encrypted one (its key is
+    /// checked instead of a warning), and Apple's is never sent in the same attempt.
+    #[tokio::test]
+    async fn encrypted_login_preferred_over_ard() {
+        for (host, types, want) in [("pref-129", [30u8, secure::RA2_256], secure::RA2_256), ("pref-5", [30, secure::RA2], secure::RA2)] {
+            let (_, sent) = handshake_with(opts_for(host), hello(b"RFB 003.008\n", &types)).await;
+            assert_eq!(sent.get(12), Some(&want), "{host}");
+            assert!(!sent[13..].contains(&30), "{host}: no Apple login");
+        }
+    }
+
+    #[tokio::test]
+    async fn none_login_never_warns() {
+        let mut opts = opts_for("none-login");
+        opts.password = String::new();
+        opts.username = String::new();
+        let (res, sent) = handshake_with(opts, hello(b"RFB 003.008\n", &[1])).await;
+        assert!(res.as_ref().err().is_none_or(|e| !e.starts_with(trust::LOGIN_MARKER)), "{res:?}");
+        assert_eq!(sent.get(12), Some(&1));
     }
 
     /// A server that proved its identity before can't get the password by offering only logins
@@ -714,6 +861,28 @@ mod tests {
         let (err, _) = handshake_against("reason-test", hello).await;
         assert!(err.starts_with("Server refused the connection"), "{err}");
         assert!(!err.contains(trust::MARKER.trim_end()), "{err}");
+
+        let reason = format!("{}{{\"endpoint\":\"x:1\",\"login\":\"ard\",\"can_remember\":true}}", trust::LOGIN_MARKER);
+        let mut hello = b"RFB 003.008\n".to_vec();
+        hello.push(0);
+        hello.extend((reason.len() as u32).to_be_bytes());
+        hello.extend(reason.as_bytes());
+        let (err, _) = handshake_against("reason-test-2", hello).await;
+        assert!(err.starts_with("Server refused the connection"), "{err}");
+        assert!(!err.contains(trust::LOGIN_MARKER.trim_end()), "{err}");
+
+        // A failed login's reason (3.8), and the marker split around a scrubbed one.
+        let reason = format!("{}{{}} UNVERIFIED_UNVERIFIED_LOGIN LOGIN", trust::LOGIN_MARKER);
+        let mut h = super::tests::hello(b"RFB 003.008\n", &[1]);
+        h.extend(1u32.to_be_bytes());
+        h.extend((reason.len() as u32).to_be_bytes());
+        h.extend(reason.as_bytes());
+        let mut opts = opts_for("reason-test-3");
+        opts.password = String::new();
+        let (res, _) = handshake_with(opts, h).await;
+        let err = res.unwrap_err();
+        assert!(err.starts_with("Login failed: "), "{err}");
+        assert!(!err.contains(trust::LOGIN_MARKER.trim_end()), "{err}");
     }
 
     /// End-to-end: a fake macOS-style server (RFB 3.889, ARD auth) sends one update with a
@@ -806,14 +975,11 @@ mod tests {
             (sr, sw)
         });
 
-        let opts = ConnectOptions {
-            host: "fake".into(),
-            port: 5900,
-            username: "alice".into(),
-            password: "s3cret".into(),
-            quality: Quality::Balanced,
-            trust: None,
-        };
+        // Apple's login has no server identity: this test's warning is answered up front.
+        // (A remembered choice holds only for a Tailscale peer.)
+        trust::ack_for_test("fake:5900", trust::Login::Ard);
+        let mut opts = opts_for("fake");
+        opts.tailnet = true;
         let session = start_on(Box::new(cr), Box::new(cw), opts, sink, clip).await.expect("handshake");
         let _keep = tokio::time::timeout(Duration::from_secs(5), server_task).await.unwrap().unwrap();
 

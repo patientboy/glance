@@ -408,7 +408,7 @@
           <input id="login-remember" type="checkbox" />
           <span id="login-remember-label">Remember password</span>
         </label>
-        <div id="login-error" class="error hidden"></div>
+        <div id="login-error" class="error hidden" role="alert"></div>
         <div class="dlg-actions">
           <button type="button" class="btn" id="login-cancel">Cancel</button>
           <button type="submit" class="btn primary" id="login-go">Connect</button>
@@ -440,6 +440,29 @@
       <div class="dlg-actions">
         <button type="button" class="btn" id="trust-cancel">Don't connect</button>
         <button type="button" class="btn primary" id="trust-ok">Trust and connect</button>
+      </div>
+    </dialog>
+
+    <!-- A login that gives no way to check the server (Mac Screen Sharing, VNC password) -->
+    <dialog id="unverified" aria-labelledby="unverified-title" aria-describedby="unverified-msg">
+      <div class="dlg-head">
+        <div class="dlg-icon">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20z" /><path d="M12 10v4M12 17v.01" /></svg>
+        </div>
+        <div>
+          <h3 id="unverified-title">Glance can't confirm this server's identity</h3>
+          <div id="unverified-sub" class="muted mono"></div>
+        </div>
+      </div>
+      <p id="unverified-msg" class="trust-msg"></p>
+      <p class="hint" id="unverified-hint">Usually fine on your own network or a Tailscale address. Be careful on public Wi-Fi or with addresses on the internet.</p>
+      <label class="check" id="unverified-remember-row">
+        <input id="unverified-remember" type="checkbox" />
+        <span>Don't warn me again for this machine</span>
+      </label>
+      <div class="dlg-actions">
+        <button type="button" class="btn primary" id="unverified-cancel">Don't connect</button>
+        <button type="button" class="btn" id="unverified-ok">Connect anyway</button>
       </div>
     </dialog>
 

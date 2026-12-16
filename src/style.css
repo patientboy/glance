@@ -11,6 +11,8 @@
   --accent-2: #4b5bd6;
   --ok: #3ecf8e;
   --err: #ff7a7a;
+  --warn: #f2b33d;
+  --warn-tint: rgba(242, 179, 61, 0.14);
   --field: #0c0e13;
   --tint: rgba(255, 255, 255, 0.06);
   --tint-strong: rgba(255, 255, 255, 0.1);
@@ -41,6 +43,8 @@
   --accent-2: #3a4fd0;
   --ok: #1f9d68;
   --err: #d64545;
+  --warn: #b45309;
+  --warn-tint: rgba(180, 83, 9, 0.12);
   --field: #f3f4f8;
   --tint: rgba(15, 20, 40, 0.05);
   --tint-strong: rgba(15, 20, 40, 0.09);
@@ -1441,4 +1445,20 @@ dialog#trust {
   font: 12px/1.6 "Cascadia Mono", Consolas, ui-monospace, monospace;
   word-break: break-all;
   user-select: all;
+}
+
+/* ───────── Unverified login (Mac Screen Sharing, VNC password) ───────── */
+dialog#unverified { width: 480px; }
+#unverified .dlg-icon { background: var(--warn-tint); color: var(--warn); }
+#unverified .hint { margin: 0 0 14px; }
+#unverified .check { min-height: 32px; color: var(--body); }
+.mobile #unverified .check { min-height: 44px; }
+#unverified .dlg-actions { flex-wrap: wrap; }
+#unverified-sub { word-break: break-all; }
+
+/* A visible keyboard focus ring in the identity questions (the rest of the app: UX-06). */
+#unverified :focus-visible,
+#trust :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

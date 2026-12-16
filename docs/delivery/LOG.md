@@ -1,0 +1,8 @@
+- 2026-12-15 19:17:47 WI-001 opened: Warn before an unverified login (standard)
+- 2026-12-15 19:20:01 WI-001 track standard
+- 2026-12-15 19:20:01 WI-001 requirements -> design
+- 2026-12-15 19:23:13 WI-001 design -> security
+- 2026-12-15 19:26:41 WI-001 security -> ux
+- 2026-12-15 19:26:41 WI-001 ux -> implement
+- 2026-12-15 21:13:56 WI-001 implement -> verify
+- 2026-12-15 21:18:29 WI-001 verify -> release

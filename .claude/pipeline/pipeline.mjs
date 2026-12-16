@@ -162,7 +162,7 @@ const commands = {
     if (activeItem(s)) { console.log(`Work item ${s.active} is still open. Finish it, park it, or cancel it first.`); return 1; }
     const ti = args.indexOf("--track");
     const track = ti >= 0 ? args[ti + 1] : "standard";
-    const title = args.filter((_, i) => i !== ti && i !== ti + 1).join(" ").trim();
+    const title = args.filter((_, i) => ti < 0 || (i !== ti && i !== ti + 1)).join(" ").trim();
     if (!title || !["fast", "standard"].includes(track)) { console.log('Usage: start "Title" [--track fast|standard]'); return 1; }
     const n = Object.keys(s.items).length + 1;
     const id = `WI-${String(n).padStart(3, "0")}`;

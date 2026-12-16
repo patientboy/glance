@@ -11,6 +11,9 @@ review settles get a line here.
 - Plain words, sentence case: what happened, then what to do next. The same word for the same
   thing everywhere.
 - Security-sensitive choices are explicit, explained, and have the safe option focused.
+- Security warnings (`#trust` changed identity, `#unverified`): the safe choice is the focused
+  button and Escape means it; a caution uses `--warn` with an icon, never `--err` (that is for
+  failures) or `--accent`. Say what would be sent, to where, and that nothing has been sent yet.
 - Keyboard and touch both work; Glance's own shortcuts use a chord (Ctrl+Alt+Shift) so the remote
   machine keeps its own.
 
@@ -39,7 +42,7 @@ are reused, no assets or code.
 | primary action | `--primary` | `oklch(0 0 0)` | `oklch(0.922 0 0)` | monochrome primary buttons |
 | `--accent` (focus, selection, the one highlight) | `--signal` | `oklch(0.64 0.235 33)` | same | "use sparingly": focus ring, selection, active tab marker |
 | `--err` | `--destructive` | `oklch(0.577 0.245 27.3)` | `oklch(0.704 0.191 22.2)` | as is |
-| `--ok`, warning, info | none (Genome has no status colours) | — | — | Glance-specific, to choose with contrast checks |
+| `--ok`, warning, info | none (Genome has no status colours) | — | — | Glance-specific, to choose with contrast checks. `--warn` / `--warn-tint` arrive with WI-001 (Dark `#f2b33d`, Light `#b45309`); keep them distinct from `--signal` and `--err` |
 | radius | `--radius: 0.375rem` | 6 px | | buttons and inputs 6 px; dialogs about 10 px (`radius-xl`) |
 | font | Geist Variable / Geist Mono Variable | | | OFL-licensed; bundling it is a dependency decision; system UI font until then |
 | focus | `:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px }` | | | as is |

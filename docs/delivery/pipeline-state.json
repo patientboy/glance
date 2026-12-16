@@ -1,0 +1,115 @@
+{
+  "active": "WI-001",
+  "bypass": null,
+  "items": {
+    "WI-001": {
+      "id": "WI-001",
+      "title": "Warn before an unverified login",
+      "track": "standard",
+      "stage": "release",
+      "folder": "WI-001-warn-before-an-unverified-login",
+      "opened": "2026-12-15T19:17:47",
+      "manifest": {
+        "src/keys.ts": "a3011c143a856a84",
+        "src/main.ts": "e61d9148adace79a",
+        "src/settings.ts": "a3bcbe1d50622f5d",
+        "src/softkbd.ts": "492d75a45b60d7c5",
+        "src/style.css": "593fd618eaab0bf6",
+        "src/touch.ts": "99aa3fb17a8b76ff",
+        "src-tauri/.cargo/config.toml": "2765a288b5ac4a76",
+        "src-tauri/build.rs": "ef2746dbb891721f",
+        "src-tauri/capabilities/default.json": "e551663429b60e67",
+        "src-tauri/capabilities/desktop.json": "68a55eb83ceb929f",
+        "src-tauri/Cargo.lock": "97b58a64971042a7",
+        "src-tauri/Cargo.toml": "ef788215c87c1159",
+        "src-tauri/icons/128x128.png": "0b256071947b9169",
+        "src-tauri/icons/128x128@2x.png": "47ca7d62203600ea",
+        "src-tauri/icons/32x32.png": "0298c86aab762251",
+        "src-tauri/icons/64x64.png": "32df27fe1d8b2720",
+        "src-tauri/icons/icon.icns": "65222a0f190eee89",
+        "src-tauri/icons/icon.ico": "e46959a27c726912",
+        "src-tauri/icons/icon.png": "fc7dd17d50ff1704",
+        "src-tauri/icons/Square107x107Logo.png": "c1f6239607541859",
+        "src-tauri/icons/Square142x142Logo.png": "ee4b7a8bacefe0fe",
+        "src-tauri/icons/Square150x150Logo.png": "363afbc8b7c41e89",
+        "src-tauri/icons/Square284x284Logo.png": "545c7e5950f6fc58",
+        "src-tauri/icons/Square30x30Logo.png": "9f62b845bf8c1b75",
+        "src-tauri/icons/Square310x310Logo.png": "580ee3dc06a85e7b",
+        "src-tauri/icons/Square44x44Logo.png": "736fad8a25320060",
+        "src-tauri/icons/Square71x71Logo.png": "537544588e9818f2",
+        "src-tauri/icons/Square89x89Logo.png": "66ffcb0c5330db5d",
+        "src-tauri/icons/StoreLogo.png": "a7651733500ba68b",
+        "src-tauri/src/background.rs": "05cd0ecc0e867841",
+        "src-tauri/src/host/clipboard.rs": "1c89256c8d5d9f5c",
+        "src-tauri/src/host/encode.rs": "816360f79dc95d60",
+        "src-tauri/src/host/fb.rs": "cf2da7cabe1783b0",
+        "src-tauri/src/host/keys.rs": "1820100c39448ff8",
+        "src-tauri/src/host/mod.rs": "4b81be1d01754d45",
+        "src-tauri/src/host/pixel.rs": "98c27a11918bb2fc",
+        "src-tauri/src/host/server.rs": "d841138361de03b1",
+        "src-tauri/src/host/tests.rs": "f6e633bdf198b3d9",
+        "src-tauri/src/host/tight.rs": "ee289b7193569c3b",
+        "src-tauri/src/host/win/capture.rs": "4374becf2f565059",
+        "src-tauri/src/host/win/input.rs": "af5ca93979cf2f9e",
+        "src-tauri/src/host/win/mod.rs": "7946ef8dcaf26a4f",
+        "src-tauri/src/lib.rs": "512ae36d41e94670",
+        "src-tauri/src/mac_sharing.rs": "68f467e21c9e8f8b",
+        "src-tauri/src/main.rs": "f51d7746e07b65d2",
+        "src-tauri/src/rfb/auth.rs": "8646dee79218cbf9",
+        "src-tauri/src/rfb/batch.rs": "69ac69e82046b098",
+        "src-tauri/src/rfb/decode.rs": "4a57817f2036cc03",
+        "src-tauri/src/rfb/io.rs": "b83c172797fd6ecc",
+        "src-tauri/src/rfb/mod.rs": "5fbc0f11dce7e1ff",
+        "src-tauri/src/rfb/secure.rs": "68b63b159c4bab7e",
+        "src-tauri/src/rfb/trust.rs": "d8b95ea4aeeee6bc",
+        "src-tauri/src/share.rs": "ae1589d4524bc493",
+        "src-tauri/src/tailscale.rs": "0ca77cd1c3410c9a",
+        "src-tauri/src/wake.rs": "58e9817c6a6368f6",
+        "src-tauri/tauri.conf.json": "3422139fa5b49fca",
+        "src-tauri/tauri.linux.conf.json": "3e93fb5962225e82",
+        "src-tauri/tauri.macos.conf.json": "f9f3c52aebb7d86d",
+        "src-tauri/tauri.windows.conf.json": "0cae30ebcfbdcda4",
+        "index.html": "bace0159d9f424cf",
+        "public/app-icon.svg": "ec10b94c9f09a27e",
+        "package.json": "0a8ceeef4c19e84c",
+        "package-lock.json": "8970faaf2312231a",
+        "vite.config.ts": "cfaa55bfcb9113c2",
+        "tsconfig.json": "2ff180b1d8400ff4",
+        ".github/workflows/build.yml": "148e1fb70110c514",
+        ".github/workflows/checks.yml": "e66545f82d497fe7"
+      },
+      "history": [
+        {
+          "at": "2026-12-15T19:20:01",
+          "from": "requirements",
+          "to": "design"
+        },
+        {
+          "at": "2026-12-15T19:23:13",
+          "from": "design",
+          "to": "security"
+        },
+        {
+          "at": "2026-12-15T19:26:41",
+          "from": "security",
+          "to": "ux"
+        },
+        {
+          "at": "2026-12-15T19:26:41",
+          "from": "ux",
+          "to": "implement"
+        },
+        {
+          "at": "2026-12-15T21:13:56",
+          "from": "implement",
+          "to": "verify"
+        },
+        {
+          "at": "2026-12-15T21:18:29",
+          "from": "verify",
+          "to": "release"
+        }
+      ]
+    }
+  }
+}
