@@ -73,3 +73,7 @@ No workflow change in this pull request.
    connects off Tailscale will now see the warning every time (owner's decision).
 5. Repo housekeeping, not blocking: committed versions say `0.3.0` (CI takes the version from the
    tag; `src-tauri/Cargo.toml` is never updated).
+
+## Released (2026-12-16)
+Shipped in v0.5.0 together with WI-002 (tag on 759b451). See WI-002's `06-release.md` for the run.
+Still not tried against a real Mac (ARD) or VNC-password server.
