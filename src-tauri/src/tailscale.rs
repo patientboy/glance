@@ -33,6 +33,61 @@ fn tailscale_exe() -> String {
         .unwrap_or_else(|| "tailscale".to_string())
 }
 
+/// The CLI at one of its fixed install paths only (never one found on `PATH`, which anything
+/// with write access there could stand in for: SEC review R-1).
+fn tailscale_exe_fixed() -> Option<&'static str> {
+    let candidates: &[&'static str] = if cfg!(windows) {
+        &[r"C:\Program Files\Tailscale\tailscale.exe"]
+    } else if cfg!(target_os = "macos") {
+        &[
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+            "/opt/homebrew/bin/tailscale",
+            "/usr/local/bin/tailscale",
+        ]
+    } else {
+        &["/usr/bin/tailscale", "/usr/local/bin/tailscale"]
+    };
+    candidates.iter().copied().find(|p| std::path::Path::new(p).exists())
+}
+
+/// This computer's Tailscale state (running, its own addresses), for deciding whether
+/// Tailscale carries a connection (automatic reconnects, Q1). `None` when it can't be told:
+/// phones, no CLI at a fixed path, an error, more than 3 s, or output Glance doesn't expect.
+/// Fixed arguments, no shell, nothing from the webview or the network.
+pub async fn self_status() -> Option<crate::rfb::trust::SelfStatus> {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return None;
+    }
+    let exe = tailscale_exe_fixed()?;
+    let run = |args: &'static [&'static str]| async move {
+        let mut cmd = tokio::process::Command::new(exe);
+        cmd.env("TAILSCALE_BE_CLI", "1").args(args).kill_on_drop(true);
+        cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let out = cmd.output().await.ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let ask = async {
+        // `--peers=false` keeps it small; older CLIs don't have the flag.
+        match run(&["status", "--json", "--peers=false"]).await {
+            Some(out) => Some(out),
+            None => run(&["status", "--json"]).await,
+        }
+    };
+    let out = tokio::time::timeout(std::time::Duration::from_secs(3), ask).await.ok()??;
+    crate::rfb::trust::parse_self_status(&out)
+}
+
+/// The real probe for `rfb::start`.
+pub struct CliProbe;
+
+impl crate::rfb::TailscaleProbe for CliProbe {
+    fn self_status(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<crate::rfb::trust::SelfStatus>> + Send + '_>> {
+        Box::pin(self_status())
+    }
+}
+
 /// A command for the Tailscale CLI. The macOS app bundle's binary is both the GUI and the CLI,
 /// and picks by looking at its environment: launched from Finder or the Dock, Glance has almost
 /// none, so the binary would try to start the GUI and print a plain-text error to stdout instead

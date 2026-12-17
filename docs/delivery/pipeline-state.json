@@ -234,7 +234,7 @@
       "id": "WI-003",
       "title": "Automatic reconnect",
       "track": "standard",
-      "stage": "implement",
+      "stage": "verify",
       "folder": "WI-003-automatic-reconnect",
       "opened": "2026-12-16T22:33:37",
       "manifest": {
@@ -342,6 +342,11 @@
           "at": "2026-12-17T01:34:58",
           "from": "ux",
           "to": "implement"
+        },
+        {
+          "at": "2026-12-17T02:01:33",
+          "from": "implement",
+          "to": "verify"
         }
       ]
     }

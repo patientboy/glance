@@ -148,7 +148,9 @@ impl Rig {
             quality,
             trust: None,
             unverified: None,
+            automatic: false,
             tailnet: true,
+            resume: None,
         };
         let session = rfb::start_on(Box::new(cr), Box::new(cw), opts, sink, clip).await?;
         Ok(Rig { session, events, clips_in, input, canvas: Canvas::default(), seen: 0 })

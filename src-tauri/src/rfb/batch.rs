@@ -8,7 +8,7 @@
 //!            SCREENS: x = count, then count × (x u16, y u16, w u16, h u16)
 //!   STATS  : fps u32, kbps u32
 //!   BELL   : none
-//!   CLOSED : reason utf8
+//!   CLOSED : retryable u8, kind u8 (`FailKind`), reason utf8
 
 pub const EV_INIT: u8 = 1;
 pub const EV_BATCH: u8 = 2;
@@ -98,8 +98,9 @@ pub fn init_event(w: u16, h: u16, name: &str) -> Vec<u8> {
     v
 }
 
-pub fn closed_event(reason: &str) -> Vec<u8> {
-    let mut v = vec![EV_CLOSED];
+/// `[5][retryable u8][kind u8][reason]`: the kind is decided in Rust (see `FailKind`).
+pub fn closed_event(kind: super::FailKind, reason: &str) -> Vec<u8> {
+    let mut v = vec![EV_CLOSED, kind.retryable() as u8, kind.byte()];
     v.extend_from_slice(reason.as_bytes());
     v
 }

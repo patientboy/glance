@@ -284,10 +284,12 @@ pub enum LoginDecision {
 }
 
 /// The rule, on its own so it can be tested. An answer only counts for the login Glance itself
-/// offered for this endpoint, and only for that kind.
-pub fn decide_login(acked: bool, login: Login, offered: Option<Login>, p: Option<&Proceed>) -> LoginDecision {
+/// offered for this endpoint, and only for that kind. `resumed`: an automatic reconnect reusing
+/// this tab's earlier "Connect anyway" for the same login, on a socket Tailscale is confirmed to
+/// carry (the caller decides); it goes, and never remembers anything.
+pub fn decide_login(acked: bool, login: Login, offered: Option<Login>, p: Option<&Proceed>, resumed: bool) -> LoginDecision {
     match p {
-        _ if acked => LoginDecision::Go,
+        _ if acked || resumed => LoginDecision::Go,
         Some(p) if p.login == login && offered == Some(login) => {
             if p.remember {
                 LoginDecision::GoAndRemember
@@ -304,11 +306,75 @@ pub fn decide_login(acked: bool, login: Login, offered: Option<Login>, p: Option
 #[derive(Debug)]
 pub struct LoginGrant {
     login: Login,
+    /// Granted by the person's explicit answer for this connection (not a remembered choice
+    /// and not a reuse): what a later automatic reconnect of the same tab may reuse.
+    once: bool,
 }
 
 impl LoginGrant {
     pub fn login(&self) -> Login {
         self.login
+    }
+    pub fn once(&self) -> bool {
+        self.once
+    }
+}
+
+// ───────── Does Tailscale carry this socket? (automatic reconnects, Q1) ─────────
+
+/// The two things Glance reads from `tailscale status --json` about this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelfStatus {
+    /// `BackendState` is `Running`.
+    pub running: bool,
+    /// `Self.TailscaleIPs`, parsed; entries that don't parse are left out.
+    pub ips: Vec<std::net::IpAddr>,
+}
+
+/// Parses `tailscale status --json`. `None` when it isn't what Glance expects (fails closed:
+/// the caller treats that as "can't tell").
+pub fn parse_self_status(json: &str) -> Option<SelfStatus> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let state = v.get("BackendState")?.as_str()?;
+    let running = state == "Running";
+    let ips = match v.get("Self").and_then(|s| s.get("TailscaleIPs")) {
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|x| x.as_str()?.trim().parse().ok()).collect(),
+        Some(serde_json::Value::Null) | None if !running => Vec::new(),
+        _ => return None,
+    };
+    Some(SelfStatus { running, ips })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carriage {
+    /// Tailscale says it is running and this socket's local address is one of its own.
+    Confirmed,
+    /// Tailscale demonstrably doesn't carry it (stopped, or the socket left from another address).
+    NotCarried,
+    /// Can't be told (no CLI, an error, a phone).
+    Unknown,
+}
+
+/// Whether Tailscale carries a socket from `local` to `peer`. Only asked when `peer` is in
+/// Tailscale's ranges. Addresses are compared as parsed IPs in canonical form (an IPv4-mapped
+/// IPv6 local address is its IPv4 address), never as text.
+pub fn carriage(peer: std::net::IpAddr, local: std::net::IpAddr, status: Option<&SelfStatus>, mobile: bool) -> Carriage {
+    if !is_tailnet(peer) {
+        return Carriage::Unknown;
+    }
+    if mobile {
+        // A phone has no CLI; an address in the range may as well be a carrier's CGNAT.
+        return if is_tailnet(local) { Carriage::Unknown } else { Carriage::NotCarried };
+    }
+    let Some(status) = status else { return Carriage::Unknown };
+    if !status.running {
+        return Carriage::NotCarried;
+    }
+    let local = local.to_canonical();
+    if status.ips.iter().any(|ip| ip.to_canonical() == local) {
+        Carriage::Confirmed
+    } else {
+        Carriage::NotCarried
     }
 }
 
@@ -332,23 +398,32 @@ pub fn is_tailnet(ip: std::net::IpAddr) -> bool {
 /// Before sending a login without identity: goes ahead if the person said so for this exact
 /// endpoint and login (or chose not to be warned again), otherwise stops with the question.
 /// `tailnet` is whether the connected address is a Tailscale one: only then can it be remembered.
-pub fn check_login(endpoint: &str, login: Login, p: Option<&Proceed>, tailnet: bool) -> anyhow::Result<LoginGrant> {
-    check_login_in(&mut store().lock().unwrap(), endpoint, login, p, tailnet)
+/// On an automatic reconnect `tailnet` is set only when Tailscale is confirmed to carry the
+/// socket, and `resume` is the login this tab's "Connect anyway" was given for (Rust's record).
+pub fn check_login(endpoint: &str, login: Login, p: Option<&Proceed>, tailnet: bool, resume: Option<Login>) -> anyhow::Result<LoginGrant> {
+    check_login_in(&mut store().lock().unwrap(), endpoint, login, p, tailnet, resume)
 }
 
-fn check_login_in(s: &mut Store, endpoint: &str, login: Login, p: Option<&Proceed>, tailnet: bool) -> anyhow::Result<LoginGrant> {
+fn check_login_in(
+    s: &mut Store,
+    endpoint: &str,
+    login: Login,
+    p: Option<&Proceed>,
+    tailnet: bool,
+    resume: Option<Login>,
+) -> anyhow::Result<LoginGrant> {
     // A remembered choice holds only while the address is a Tailscale one: the same name can
     // resolve elsewhere (Tailscale off, a local name answered by anyone on the network).
     let acked = tailnet && s.acks.get(endpoint).is_some_and(|m| m.contains_key(&login));
-    match decide_login(acked, login, s.offered_login.get(endpoint).copied(), p) {
+    let resumed = tailnet && resume == Some(login);
+    match decide_login(acked, login, s.offered_login.get(endpoint).copied(), p, resumed) {
         LoginDecision::Ask => {
             s.offered_login.insert(endpoint.into(), login);
             Err(Unverified { endpoint: endpoint.into(), login, can_remember: tailnet }.into())
         }
+        _ if acked || resumed => Ok(LoginGrant { login, once: false }),
         decision => {
-            if !acked {
-                s.offered_login.remove(endpoint); // one answer, one login
-            }
+            s.offered_login.remove(endpoint); // one answer, one login
             if decision == LoginDecision::GoAndRemember && tailnet {
                 let since = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
                 s.acks.entry(endpoint.into()).or_default().insert(login, since);
@@ -359,7 +434,7 @@ fn check_login_in(s: &mut Store, endpoint: &str, login: Login, p: Option<&Procee
                     }
                 }
             }
-            Ok(LoginGrant { login })
+            Ok(LoginGrant { login, once: true })
         }
     }
 }
@@ -479,55 +554,55 @@ mod tests {
     #[test]
     fn login_decisions() {
         use LoginDecision::*;
-        assert_eq!(decide_login(true, ARD, None, None), Go, "acknowledged: no question");
-        assert_eq!(decide_login(false, ARD, None, None), Ask);
-        assert_eq!(decide_login(false, ARD, None, Some(&go(ARD, false))), Ask, "nothing was offered");
-        assert_eq!(decide_login(false, ARD, Some(VNC), Some(&go(ARD, false))), Ask, "something else was offered");
-        assert_eq!(decide_login(false, VNC, Some(ARD), Some(&go(ARD, false))), Ask, "the server switched login");
-        assert_eq!(decide_login(false, ARD, Some(ARD), Some(&go(ARD, false))), Go);
-        assert_eq!(decide_login(false, ARD, Some(ARD), Some(&go(ARD, true))), GoAndRemember);
+        assert_eq!(decide_login(true, ARD, None, None, false), Go, "acknowledged: no question");
+        assert_eq!(decide_login(false, ARD, None, None, false), Ask);
+        assert_eq!(decide_login(false, ARD, None, Some(&go(ARD, false)), false), Ask, "nothing was offered");
+        assert_eq!(decide_login(false, ARD, Some(VNC), Some(&go(ARD, false)), false), Ask, "something else was offered");
+        assert_eq!(decide_login(false, VNC, Some(ARD), Some(&go(ARD, false)), false), Ask, "the server switched login");
+        assert_eq!(decide_login(false, ARD, Some(ARD), Some(&go(ARD, false)), false), Go);
+        assert_eq!(decide_login(false, ARD, Some(ARD), Some(&go(ARD, true)), false), GoAndRemember);
     }
 
     #[test]
     fn login_approval_counts_only_for_what_glance_offered() {
         let (a, b) = (endpoint("login-a", 5900), endpoint("login-b", 5900));
         // An answer with no question, even with "remember", sends nothing and remembers nothing.
-        assert!(check_login(&a, ARD, Some(&go(ARD, true)), true).is_err());
+        assert!(check_login(&a, ARD, Some(&go(ARD, true)), true, None).is_err());
         assert!(!store().lock().unwrap().acks.contains_key(&a));
         // Offered Apple's at A: a VNC answer, or an answer at B, doesn't count.
-        assert!(check_login(&a, ARD, Some(&go(VNC, false)), false).is_err());
-        assert!(check_login(&b, ARD, Some(&go(ARD, false)), false).is_err());
+        assert!(check_login(&a, ARD, Some(&go(VNC, false)), false, None).is_err());
+        assert!(check_login(&b, ARD, Some(&go(ARD, false)), false, None).is_err());
         // The right answer goes once.
-        assert_eq!(check_login(&a, ARD, Some(&go(ARD, false)), false).unwrap().login(), ARD);
-        assert!(check_login(&a, ARD, Some(&go(ARD, false)), false).is_err(), "used up");
+        assert_eq!(check_login(&a, ARD, Some(&go(ARD, false)), false, None).unwrap().login(), ARD);
+        assert!(check_login(&a, ARD, Some(&go(ARD, false)), false, None).is_err(), "used up");
         // A question for another kind replaces the earlier one.
-        assert!(check_login(&a, VNC, None, false).is_err());
-        assert!(check_login(&a, ARD, Some(&go(ARD, false)), false).is_err());
+        assert!(check_login(&a, VNC, None, false, None).is_err());
+        assert!(check_login(&a, ARD, Some(&go(ARD, false)), false, None).is_err());
     }
 
     #[test]
     fn remembering_only_on_tailscale_addresses() {
         let (lan, ts) = (endpoint("mac.local", 5900), endpoint("mac.tailnet", 5900));
-        assert!(check_login(&lan, ARD, None, false).is_err());
-        check_login(&lan, ARD, Some(&go(ARD, true)), false).unwrap();
-        assert!(check_login(&lan, ARD, None, false).is_err(), "not remembered off the tailnet");
+        assert!(check_login(&lan, ARD, None, false, None).is_err());
+        check_login(&lan, ARD, Some(&go(ARD, true)), false, None).unwrap();
+        assert!(check_login(&lan, ARD, None, false, None).is_err(), "not remembered off the tailnet");
 
-        let err = check_login(&ts, ARD, None, true).unwrap_err().to_string();
+        let err = check_login(&ts, ARD, None, true, None).unwrap_err().to_string();
         let json: serde_json::Value = serde_json::from_str(&err[LOGIN_MARKER.len()..]).unwrap();
         assert_eq!(json["can_remember"], true);
-        check_login(&ts, ARD, Some(&go(ARD, true)), true).unwrap();
-        check_login(&ts, ARD, None, true).expect("remembered");
+        check_login(&ts, ARD, Some(&go(ARD, true)), true, None).unwrap();
+        check_login(&ts, ARD, None, true, None).expect("remembered");
         // The same name off the tailnet (Tailscale off, answered by something on the network): asks.
-        let err = check_login(&ts, ARD, None, false).unwrap_err().to_string();
+        let err = check_login(&ts, ARD, None, false, None).unwrap_err().to_string();
         assert!(err.contains("\"can_remember\":false"), "{err}");
-        assert!(check_login(&ts, VNC, None, true).is_err(), "only for that login");
+        assert!(check_login(&ts, VNC, None, true, None).is_err(), "only for that login");
         forget(&ts).unwrap();
-        assert!(check_login(&ts, ARD, None, true).is_err(), "forgotten");
+        assert!(check_login(&ts, ARD, None, true, None).is_err(), "forgotten");
     }
 
     #[test]
     fn login_error_format() {
-        let err = check_login(&endpoint("Fmt.Example", 5901), VNC, None, false).unwrap_err().to_string();
+        let err = check_login(&endpoint("Fmt.Example", 5901), VNC, None, false, None).unwrap_err().to_string();
         assert!(err.starts_with(LOGIN_MARKER));
         let json: serde_json::Value = serde_json::from_str(&err[LOGIN_MARKER.len()..]).unwrap();
         let keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
@@ -541,7 +616,7 @@ mod tests {
         let ep = endpoint("forget-all", 5900);
         pin_for_test(&ep, Kind::Tls, A);
         ack_for_test(&ep, VNC);
-        assert!(check_login(&ep, ARD, None, true).is_err()); // leaves an offer
+        assert!(check_login(&ep, ARD, None, true, None).is_err()); // leaves an offer
         forget(&ep).unwrap();
         let s = store().lock().unwrap();
         assert!(!s.pins.contains_key(&ep) && !s.acks.contains_key(&ep) && !s.offered_login.contains_key(&ep));
@@ -553,7 +628,7 @@ mod tests {
         let mut s = Store { file: Some(dir.clone()), ..Default::default() }; // a folder, not a file
         s.pins.insert(ep.clone(), pin(Kind::Tls, A));
         s.acks.entry(ep.clone()).or_default().insert(VNC, 0);
-        assert!(check_login_in(&mut s, &ep, ARD, None, true).is_err());
+        assert!(check_login_in(&mut s, &ep, ARD, None, true, None).is_err());
         assert!(forget_in(&mut s, &ep).is_err());
         assert!(!s.pins.contains_key(&ep) && !s.acks.contains_key(&ep) && !s.offered_login.contains_key(&ep));
         let _ = std::fs::remove_dir_all(&dir);
@@ -579,8 +654,8 @@ mod tests {
         // Through the real paths: remembering and forgetting a login never rewrites the pins.
         let mut s = s;
         let ep = "z:1";
-        assert!(check_login_in(&mut s, ep, ARD, None, true).is_err());
-        check_login_in(&mut s, ep, ARD, Some(&go(ARD, true)), true).unwrap();
+        assert!(check_login_in(&mut s, ep, ARD, None, true, None).is_err());
+        check_login_in(&mut s, ep, ARD, Some(&go(ARD, true)), true, None).unwrap();
         assert!(load::<HashMap<String, HashMap<Login, u64>>>(&acks_file).unwrap().contains_key(ep), "saved");
         forget_in(&mut s, ep).unwrap();
         assert!(!load::<HashMap<String, HashMap<Login, u64>>>(&acks_file).unwrap().contains_key(ep), "forgotten");
@@ -595,12 +670,80 @@ mod tests {
         // An acknowledgement file that can't be written (a folder in its place) doesn't stop a
         // pin from being saved, nor the connection the person chose.
         s.acks_file = Some(dir.clone());
-        assert!(check_login_in(&mut s, "w:1", VNC, None, true).is_err());
-        check_login_in(&mut s, "w:1", VNC, Some(&go(VNC, true)), true).unwrap();
+        assert!(check_login_in(&mut s, "w:1", VNC, None, true, None).is_err());
+        check_login_in(&mut s, "w:1", VNC, Some(&go(VNC, true)), true, None).unwrap();
         s.pins.insert("new:1".into(), pin(Kind::Rsa, B));
         save(&s).unwrap();
         assert!(load::<HashMap<String, Pin>>(&pins_file).unwrap().contains_key("new:1"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn ip(s: &str) -> std::net::IpAddr {
+        s.parse().unwrap()
+    }
+
+    /// SEC-1, SEC-10: only "Running" with this socket's local address among Tailscale's own
+    /// addresses (compared as parsed IPs) confirms; everything else is not carried or unknown.
+    #[test]
+    fn carriage_rules() {
+        use Carriage::*;
+        let running = |ips: &[&str]| SelfStatus { running: true, ips: ips.iter().map(|s| ip(s)).collect() };
+        let me = running(&["100.101.1.2", "fd7a:115c:a1e0::12"]);
+        let peer = ip("100.70.0.9");
+        // Confirmed: Running and local is one of Self.TailscaleIPs (IPv4, IPv6, IPv4-mapped).
+        assert_eq!(carriage(peer, ip("100.101.1.2"), Some(&me), false), Confirmed);
+        assert_eq!(carriage(ip("fd7a:115c:a1e0::5"), ip("fd7a:115c:a1e0::12"), Some(&me), false), Confirmed);
+        assert_eq!(carriage(peer, ip("::ffff:100.101.1.2"), Some(&me), false), Confirmed, "mapped local address");
+        // Peer in range, local on the LAN: Tailscale isn't carrying it.
+        assert_eq!(carriage(peer, ip("192.168.1.20"), Some(&me), false), NotCarried);
+        // Both in range, local not one of Tailscale's own (a hostile network handing out 100.x).
+        assert_eq!(carriage(peer, ip("100.101.1.3"), Some(&me), false), NotCarried);
+        // Stopped: not carried, whatever the addresses.
+        let stopped = SelfStatus { running: false, ips: me.ips.clone() };
+        assert_eq!(carriage(peer, ip("100.101.1.2"), Some(&stopped), false), NotCarried);
+        // Empty list: not carried.
+        assert_eq!(carriage(peer, ip("100.101.1.2"), Some(&running(&[])), false), NotCarried);
+        // The CLI failed / is missing / timed out: can't tell.
+        assert_eq!(carriage(peer, ip("100.101.1.2"), None, false), Unknown);
+        // Phones: never confirmed.
+        assert_eq!(carriage(peer, ip("100.101.1.2"), Some(&me), true), Unknown);
+        assert_eq!(carriage(peer, ip("192.168.1.20"), None, true), NotCarried);
+        // A peer outside the ranges isn't a Tailscale question at all.
+        assert_eq!(carriage(ip("192.168.1.9"), ip("100.101.1.2"), Some(&me), false), Unknown);
+
+        // Parsing: only real addresses count; look-alikes and prefixes don't.
+        let json = |state: &str, ips: &str| format!(r#"{{"BackendState":"{state}","Self":{{"TailscaleIPs":{ips}}}}}"#);
+        let st = parse_self_status(&json("Running", r#"["100.101.1.2x","100.101.1","not an ip","100.101.1.20"]"#)).unwrap();
+        assert_eq!(st.ips, vec![ip("100.101.1.20")]);
+        assert_eq!(carriage(peer, ip("100.101.1.2"), Some(&st), false), NotCarried, "prefix look-alike");
+        let st = parse_self_status(&json("Running", r#"["100.101.1.2"]"#)).unwrap();
+        assert_eq!(carriage(peer, ip("100.101.1.2"), Some(&st), false), Confirmed);
+        assert!(!parse_self_status(&json("Stopped", "null")).unwrap().running);
+        assert!(!parse_self_status(&json("NeedsLogin", "[]")).unwrap().running);
+        assert_eq!(parse_self_status("Tailscale is stopped."), None, "not JSON");
+        assert_eq!(parse_self_status(r#"{"Self":{"TailscaleIPs":["100.101.1.2"]}}"#), None, "no BackendState");
+        assert_eq!(parse_self_status(r#"{"BackendState":"Running","Self":{}}"#), None, "running without addresses");
+    }
+
+    /// SEC-4: an automatic reuse of "Connect anyway" goes only on a confirmed Tailscale socket,
+    /// only for the same login, and never remembers anything.
+    #[test]
+    fn resume_only_when_confirmed() {
+        assert_eq!(decide_login(false, ARD, None, None, true), LoginDecision::Go);
+        let ep = endpoint("resume-test", 5900);
+        // Not confirmed (tailnet false): asks, whatever the record says.
+        assert!(check_login(&ep, ARD, None, false, Some(ARD)).unwrap_err().to_string().starts_with(LOGIN_MARKER));
+        // Confirmed, but the record is for another login: asks.
+        assert!(check_login(&ep, VNC, None, true, Some(ARD)).is_err());
+        // Confirmed and the same login: goes, as a reuse (not a new one-time answer).
+        let g = check_login(&ep, ARD, None, true, Some(ARD)).unwrap();
+        assert_eq!((g.login(), g.once()), (ARD, false));
+        // Nothing was remembered: without the record it asks again.
+        assert!(!store().lock().unwrap().acks.contains_key(&ep));
+        assert!(check_login(&ep, ARD, None, true, None).is_err());
+        // An explicit answer is a one-time grant.
+        let g = check_login(&ep, ARD, Some(&go(ARD, false)), true, None).unwrap();
+        assert!(g.once());
     }
 
     #[test]

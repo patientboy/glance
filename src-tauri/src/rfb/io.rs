@@ -1,7 +1,39 @@
 //! Buffered big-endian reader over the RFB socket, counting bytes for stats.
 
 use std::io;
-use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Instant;
+use tokio::io::{AsyncRead, AsyncReadExt, BufReader, ReadBuf};
+
+/// Wraps the socket's read half and notes (ms since `epoch`, in `seen`) every read that
+/// returned bytes: the session's watchdog compares it with the clock.
+pub struct Activity<R> {
+    inner: R,
+    epoch: Instant,
+    seen: Arc<AtomicU64>,
+}
+
+impl<R> Activity<R> {
+    pub fn new(inner: R, epoch: Instant, seen: Arc<AtomicU64>) -> Self {
+        seen.store(epoch.elapsed().as_millis() as u64, Ordering::SeqCst);
+        Self { inner, epoch, seen }
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Activity<R> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let res = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if matches!(res, Poll::Ready(Ok(()))) && buf.filled().len() > before {
+            let now = self.epoch.elapsed().as_millis() as u64;
+            self.seen.store(now, Ordering::SeqCst);
+        }
+        res
+    }
+}
 
 pub struct Rd<R> {
     inner: BufReader<R>,
