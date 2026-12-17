@@ -11,20 +11,26 @@ import { initSettings } from "./settings";
 import * as rc from "./reconnect";
 import * as dx from "./diagnose";
 import * as dg from "./diagui";
+import * as ms from "./machines";
+import { initWorkspace, type Ws } from "./wsview";
+import { iconFor, anyMenuOpen } from "./wsmenu";
 import "./style.css";
 
-type Peer = { name: string; dnsName: string; ip: string; os: string; online: boolean };
 type Quality = "sharp" | "balanced" | "smooth";
-type Target = { host: string; port: number; label: string; os?: string };
+/** `peerName`: a tailnet peer's live name (WI-005: a label equal to it isn't stored at login). */
+type Target = { host: string; port: number; label: string; os?: string; peerName?: string };
 type HostPrefs = {
   username?: string;
   quality?: Quality;
   label?: string;
   port?: number;
   os?: string;
-  /** Shown in "Saved machines". */
+  /** Listed as a machine added by address (unless it is a tailnet peer). */
   saved?: boolean;
   used?: number;
+  /** Machines workspace (WI-005): in Favorites, and the user-made groups it is in. */
+  pinned?: boolean;
+  groups?: string[];
   // Remembered per machine:
   scale?: "fit" | "native";
   ctrlIsCmd?: boolean;
@@ -68,27 +74,29 @@ const windowTarget: Target | null = (() => {
 
 // ───────────────────────── Preferences ─────────────────────────
 
+// A malformed root or entry reads as empty and is never rewritten on read (WI-005 SEC-3).
 const prefs = {
   all(): Record<string, HostPrefs> {
     try {
-      return JSON.parse(localStorage.getItem("glance.hosts") ?? "{}");
+      return ms.rootOf(JSON.parse(localStorage.getItem("glance.hosts") ?? "{}")) as Record<string, HostPrefs>;
     } catch {
       return {};
     }
   },
   get(host: string): HostPrefs {
-    return this.all()[host] ?? {};
+    const all = this.all();
+    const e = Object.prototype.hasOwnProperty.call(all, host) ? all[host] : undefined;
+    return e && typeof e === "object" && !Array.isArray(e) ? e : {};
   },
   set(host: string, p: HostPrefs) {
-    const all = this.all();
-    all[host] = { ...all[host], ...p };
+    const all = ms.applyPatch(this.all(), host, p);
     localStorage.setItem("glance.hosts", JSON.stringify(all));
     if (p.username) localStorage.setItem("glance.lastUser", p.username);
   },
   forget(host: string) {
     const all = this.all();
-    if (all[host]) all[host].saved = false;
-    localStorage.setItem("glance.hosts", JSON.stringify(all));
+    if (!Object.prototype.hasOwnProperty.call(all, host)) return;
+    localStorage.setItem("glance.hosts", JSON.stringify(ms.applyPatch(all, host, ms.removePatch())));
   },
 };
 
@@ -121,198 +129,12 @@ function saveView() {
   prefs.set(view.host, { ctrlIsCmd: view.ctrlIsCmd, scale: view.scale, viewOnly: view.viewOnly, screen: view.screen });
 }
 
-// ───────────────────────── Icons ─────────────────────────
+// ───────────────────────── Home: the machines workspace (WI-005, src/wsview.ts) ─────────────────────────
 
-const ICONS: Record<string, string> = {
-  laptop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><rect x="4" y="4.5" width="16" height="11" rx="2"/><line x1="2" y1="19.5" x2="22" y2="19.5"/></svg>',
-  desktop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="12" y1="16" x2="12" y2="20"/><line x1="8" y1="20" x2="16" y2="20"/></svg>',
-  server: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><rect x="4" y="3.5" width="16" height="7.5" rx="2"/><rect x="4" y="13" width="16" height="7.5" rx="2"/><path d="M8 7.25h.01M8 16.75h.01"/></svg>',
-  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 18h.01"/></svg>',
-};
-const iconFor = (os = "") => {
-  const o = os.toLowerCase();
-  if (o === "macos") return ICONS.laptop;
-  if (o === "windows") return ICONS.desktop;
-  if (o === "ios" || o === "android") return ICONS.phone;
-  if (o) return ICONS.server;
-  return ICONS.desktop;
-};
-const isMac = (p: Peer) => p.os.toLowerCase() === "macos";
-
-// ───────────────────────── Home ─────────────────────────
-
-let peers: Peer[] = [];
-const sharing = new Map<string, boolean | "checking">();
-
-const el = (tag: string, cls?: string, text?: string) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-};
-
-async function loadPeers() {
-  const status = $("tailnet-status");
-  status.textContent = "Loading…";
-  $("refresh").classList.add("spinning");
-  try {
-    peers = await invoke<Peer[]>("list_peers");
-    const online = peers.filter((p) => p.online).length;
-    status.textContent = `${online} online · ${peers.length} total`;
-    $("peers-empty").classList.add("hidden");
-    renderPeers();
-    for (const p of peers) {
-      if (!p.online) continue;
-      sharing.set(p.ip, "checking");
-      invoke<boolean>("probe", { host: p.ip, port: 5900 }).then((ok) => {
-        sharing.set(p.ip, ok);
-        renderPeers();
-      });
-    }
-    renderPeers();
-  } catch (e) {
-    peers = [];
-    renderPeers();
-    status.textContent = "";
-    const empty = $("peers-empty");
-    empty.textContent = String(e);
-    empty.append(document.createElement("br"));
-    const help = el("button", "link", "New to Tailscale? Open the setup guide");
-    help.setAttribute("type", "button");
-    help.dataset.guide = "";
-    empty.append(help);
-    empty.classList.remove("hidden");
-  } finally {
-    $("refresh").classList.remove("spinning");
-  }
-}
-
-function rank(p: Peer) {
-  const s = sharing.get(p.ip);
-  return (p.online ? 0 : 100) + (s === true ? 0 : 10) + (isMac(p) ? 0 : 1);
-}
-
-function renderPeers() {
-  const q = $<HTMLInputElement>("search").value.trim().toLowerCase();
-  const list = peers
-    .filter((p) => !q || p.name.toLowerCase().includes(q) || p.ip.includes(q) || p.dnsName.toLowerCase().includes(q))
-    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-
-  const grid = $("peers");
-  grid.replaceChildren();
-  for (const p of list) {
-    const s = sharing.get(p.ip);
-    const card = makeCard({
-      name: p.name,
-      sub: p.ip,
-      os: p.os,
-      online: p.online,
-      status: !p.online ? "Offline" : s === true ? "Screen Sharing" : s === "checking" ? "Checking…" : "No VNC",
-      ok: p.online && s === true,
-    });
-    card.title = p.dnsName || p.ip;
-    const t: Target = { host: p.ip, port: 5900, label: prefs.get(p.ip).label || p.name, os: p.os };
-    wireCard(card, t, !p.online);
-    grid.append(card);
-  }
-  renderSaved();
-}
-
-/** Click: connect. Ctrl/⌘-click or middle-click: connect in a new window. ⋯: menu. */
-function wireCard(card: HTMLButtonElement, t: Target, asleep: boolean) {
-  card.addEventListener("click", (e) => {
-    if ((e.ctrlKey || e.metaKey) && !plat.mobile) openInNewWindow(t);
-    else openLogin(t);
-  });
-  card.addEventListener("auxclick", (e) => {
-    if (e.button === 1 && !plat.mobile) {
-      e.preventDefault();
-      openInNewWindow(t);
-    }
-  });
-  const tags = card.querySelector(".card-tags")!;
-  if (asleep) {
-    const w = el("span", "tag wake", "Wake");
-    w.title = "Send a Wake-on-LAN signal";
-    w.addEventListener("click", (e) => {
-      e.stopPropagation();
-      wakeMachine(t);
-    });
-    tags.append(w);
-  }
-  const more = el("span", "card-more", "⋯");
-  more.title = "More";
-  more.addEventListener("click", (e) => {
-    e.stopPropagation();
-    cardMenu(more, t, asleep);
-  });
-  card.append(more);
-  // The menu from the keyboard (UX-4): the Menu key or Shift+F10 on a focused card.
-  card.addEventListener("keydown", (e) => {
-    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-      e.preventDefault();
-      cardMenu(more, t, asleep, true);
-    }
-  });
-  card.addEventListener("contextmenu", (e) => {
-    // A keyboard's Menu key also fires this; the keydown above already opened the menu.
-    if (document.querySelector(".menu")) e.preventDefault();
-  });
-}
+let ws: Ws | null = null;
 
 /** The open tab for a machine, if any. */
 const tabFor = (t: Target) => tabs.find((x) => x.target.host === t.host && x.target.port === t.port);
-
-function cardMenu(anchor: HTMLElement, t: Target, asleep: boolean, fromKeyboard = false) {
-  document.querySelector(".menu")?.remove();
-  const menu = el("div", "menu");
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", t.label);
-  // Escape or Tab gives focus back to where it was (the card, from the keyboard).
-  const back = fromKeyboard ? (document.activeElement as HTMLElement | null) : null;
-  const close = () => {
-    menu.remove();
-    back?.focus();
-  };
-  const item = (label: string, fn: () => void) => {
-    const b = el("button", "menu-item", label) as HTMLButtonElement;
-    b.type = "button";
-    b.setAttribute("role", "menuitem");
-    b.tabIndex = -1;
-    b.addEventListener("click", (e) => {
-      e.stopPropagation();
-      menu.remove();
-      fn();
-    });
-    menu.append(b);
-  };
-  item("Connect", () => openLogin(t));
-  if (!plat.mobile) item("Connect in a new window", () => openInNewWindow(t));
-  // Not while that machine is connected here (WI-004).
-  if (!tabFor(t)?.connected) item("Check connection", () => checkMachine(t, anchor.closest<HTMLElement>(".card")));
-  item(asleep ? "Wake" : "Wake (if it goes to sleep)", () => wakeMachine(t));
-  item("Machine settings…", () => openMachine(t));
-  menu.addEventListener("keydown", (e) => {
-    const items = [...menu.querySelectorAll<HTMLButtonElement>(".menu-item")];
-    const i = items.indexOf(document.activeElement as HTMLButtonElement);
-    const n = items.length;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
-      e.preventDefault();
-      const next = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n;
-      items[next]?.focus();
-    } else if (e.key === "Escape" || e.key === "Tab") {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
-  });
-  document.body.append(menu);
-  const r = anchor.getBoundingClientRect();
-  menu.style.top = `${Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
-  menu.style.left = `${Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8))}px`;
-  if (fromKeyboard) menu.querySelector<HTMLButtonElement>(".menu-item")?.focus();
-  setTimeout(() => document.addEventListener("click", () => menu.remove(), { once: true }));
-}
 
 /**
  * "Check connection" from a machine's menu: the dialog, started at once (FR-2, FR-7). Focus goes
@@ -332,81 +154,6 @@ function checkMachine(t: Target, card?: HTMLElement | null) {
   const prior = adopt ? (tab!.check?.prior ?? tab!.retry?.last.kind ?? null) : null;
   const c = dg.openCheckDialog(t, username !== "", tryInFlight, card, prior);
   if (adopt) adoptCheck(tab!, c, prior);
-}
-
-function makeCard(o: { name: string; sub: string; os?: string; online?: boolean; status?: string; ok?: boolean }) {
-  const mac = (o.os ?? "").toLowerCase() === "macos";
-  const card = el("button", "card" + (o.online === false ? " offline" : "")) as HTMLButtonElement;
-  card.type = "button";
-  const icon = el("div", "card-icon" + (mac ? " mac" : ""));
-  icon.innerHTML = iconFor(o.os);
-  const body = el("div", "card-body");
-  body.append(el("div", "card-name", o.name), el("div", "card-sub mono", o.sub));
-  const tags = el("div", "card-tags");
-  if (o.os) tags.append(el("span", "tag", o.os));
-  if (o.status) tags.append(el("span", "tag " + (o.ok ? "ok" : "dim"), o.status));
-  card.append(el("span", "dot" + (o.online ? " on" : "")), icon, body, tags);
-  return card;
-}
-
-/** Machines you've connected to by address (and, on phones, everything you've used). */
-function renderSaved() {
-  const tailnetIps = new Set(peers.map((p) => p.ip));
-  const q = $<HTMLInputElement>("search").value.trim().toLowerCase();
-  const entries = Object.entries(prefs.all())
-    .filter(([host, p]) => p.saved && !tailnetIps.has(host))
-    .filter(([host, p]) => !q || host.toLowerCase().includes(q) || (p.label ?? "").toLowerCase().includes(q))
-    .sort(([, a], [, b]) => (b.used ?? 0) - (a.used ?? 0));
-
-  $("saved-section").classList.toggle("hidden", entries.length === 0);
-  const grid = $("saved");
-  grid.replaceChildren();
-  for (const [host, p] of entries) {
-    const port = p.port ?? 5900;
-    const s = sharing.get(host);
-    const card = makeCard({
-      name: p.label || host,
-      sub: port === 5900 ? host : `${host}:${port}`,
-      os: p.os,
-      online: s === true ? true : s === false ? false : undefined,
-      status: s === true ? "Reachable" : s === false ? "Unreachable" : "Checking…",
-      ok: s === true,
-    });
-    const remove = el("span", "card-remove", "×");
-    remove.title = "Remove from saved machines";
-    remove.addEventListener("click", (e) => {
-      e.stopPropagation();
-      prefs.forget(host);
-      renderSaved();
-    });
-    card.append(remove);
-    wireCard(card, { host, port, label: p.label || host, os: p.os }, s === false);
-    grid.append(card);
-    if (s === undefined) {
-      sharing.set(host, "checking");
-      invoke<boolean>("probe", { host, port }).then((ok) => {
-        sharing.set(host, ok);
-        renderSaved();
-      });
-    }
-  }
-}
-
-function parseAddress(s: string): Target | null {
-  s = s.trim();
-  if (!s) return null;
-  let host = s;
-  let port = 5900;
-  const v6 = s.match(/^\[(.+)\](?::(\d+))?$/);
-  if (v6) {
-    host = v6[1];
-    if (v6[2]) port = +v6[2];
-  } else if ((s.match(/:/g) ?? []).length === 1) {
-    const [h, p] = s.split(":");
-    host = h;
-    port = +p || 5900;
-  }
-  return { host, port, label: host };
 }
 
 // ───────────────────────── Login dialog ─────────────────────────
@@ -530,7 +277,10 @@ $("login-form").addEventListener("submit", async (e) => {
   setLoginBusy(true);
   try {
     await withTrust(t, (answer) => startSession(t, username, password, quality, undefined, answer));
-    prefs.set(t.host, { username, quality, label: t.label, port: t.port, os: t.os, saved: true, used: Date.now() });
+    // A peer shown under its live name keeps no label, so a later rename on the tailnet shows (F-5).
+    const keepNoLabel = !!t.peerName && t.label === t.peerName && !prefs.get(t.host).label;
+    prefs.set(t.host, { username, quality, label: keepNoLabel ? undefined : t.label, port: t.port, os: t.os, saved: true, used: Date.now() });
+    ws?.reload(); // Recent and "Last used" follow the connect (FR-6)
     if (plat.savePasswords) {
       // An empty username is a VNC password: it's saved too (under the machine alone).
       if (remember && password) {
@@ -781,6 +531,7 @@ async function showHome() {
   $("home").classList.remove("hidden");
   appWindow.setTitle("Glance").catch(() => {});
   renderTabs();
+  ws?.shown();
   if (await appWindow.isFullscreen()) appWindow.setFullscreen(false);
 }
 
@@ -867,6 +618,18 @@ function renderTabs() {
     }),
   );
   $("tab-new").classList.toggle("active", !active);
+  ws?.render();
+}
+
+/** A machine's tab in this window, for its item's badge (FR-16, UX-3). */
+function tabState(host: string, port: number): ms.TabState {
+  const t = tabs.find((x) => x.target.host === host && x.target.port === port);
+  if (!t) return null;
+  if (t.connected) return "open";
+  const phase = t.retry?.phase;
+  if (rc.isLooping(phase)) return "reconnecting";
+  if (phase === "check") return "check";
+  return "disconnected";
 }
 $("tab-new").addEventListener("click", showHome);
 $("tabbar").addEventListener("mousemove", () => active && showToolbar());
@@ -1232,7 +995,7 @@ function overlayKey(e: KeyboardEvent): boolean {
   const t = active;
   const r = t?.retry;
   if (!t || !r || inSession || $("overlay").classList.contains("hidden")) return false;
-  if (document.querySelector("dialog[open]") || document.querySelector(".menu")) return false;
+  if (document.querySelector("dialog[open]") || anyMenuOpen()) return false;
   const activating = e.key === "Escape" || e.key === "Enter" || e.key === " " || e.key === "Spacebar";
   if (!activating) return false;
   if (e.repeat || Date.now() < r.graceUntil) {
@@ -1447,7 +1210,7 @@ function setOverlay(c: Card, enter: boolean) {
   // The phone's keyboard would cover the buttons.
   if (wasHidden) soft.hide();
   // Focus moves only on entering a state, only with no dialog or menu open.
-  if (enter && c.focus && !document.querySelector("dialog[open]") && !document.querySelector(".menu")) {
+  if (enter && c.focus && !document.querySelector("dialog[open]") && !anyMenuOpen()) {
     $(`overlay-${c.focus}`).focus();
   }
 }
@@ -1968,14 +1731,6 @@ function askTrust(t: Target, u: Untrusted): Promise<boolean> {
 
 // ───────────────────────── Boot ─────────────────────────
 
-$("search").addEventListener("input", renderPeers);
-$("refresh").addEventListener("click", loadPeers);
-$("manual-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const t = parseAddress($<HTMLInputElement>("manual-host").value);
-  if (t) openLogin(t);
-});
-
 // ───────── Links & Tailscale guide ─────────
 
 // External links open in the system browser, never inside the app window.
@@ -2128,7 +1883,7 @@ function openMachine(t: Target) {
   // Suggest online desktop machines on the tailnet as relays.
   const list = $("relay-list");
   list.replaceChildren();
-  for (const peer of peers) {
+  for (const peer of ws?.peers() ?? []) {
     if (!peer.online || peer.ip === t.host || ["ios", "android"].includes(peer.os.toLowerCase())) continue;
     const o = document.createElement("option");
     o.value = peer.ip;
@@ -2158,7 +1913,7 @@ function saveMachine() {
     Object.assign(view, viewFor(t.host));
     syncToggles();
   }
-  renderPeers();
+  ws?.reload();
 }
 
 $("machine-form").addEventListener("submit", (e) => {
@@ -2207,14 +1962,9 @@ async function wakeMachine(t: Target, notify = true): Promise<WakeReply> {
   }
   if (r.ok) {
     // Look again once it has had time to wake.
-    for (const ms of [15000, 35000, 60000]) setTimeout(() => (plat.discovery ? loadPeers() : refreshSaved()), ms);
+    for (const ms of [15000, 35000, 60000]) setTimeout(() => ws?.refresh(false), ms);
   }
   return r;
-}
-
-function refreshSaved() {
-  for (const host of Object.keys(prefs.all())) sharing.delete(host);
-  renderSaved();
 }
 
 type RelayStatus = { enabled: boolean; address?: string | null; error?: string | null };
@@ -2475,6 +2225,20 @@ function openShortcuts() {
   const chord = mac ? "⌃ ⌥ ⇧" : "Ctrl + Alt + Shift";
   const row = (k: string, d: string) => `<tr><td><kbd>${k}</kbd></td><td>${d}</td></tr>`;
   let html = "";
+  if (!plat.mobile) {
+    const k = (...keys: string[]) => keys.map((x) => `<kbd>${x}</kbd>`).join(" ");
+    const mrow = (keys: string, d: string) => `<tr><td>${keys}</td><td>${d}</td></tr>`;
+    const mod = mac ? "⌘" : "Ctrl";
+    html += `<h4>Machines</h4><table class="keys">${[
+      mrow(`${k("/")} or ${k(`${mod}+F`)}`, "Search"),
+      mrow(k("Esc"), "Clear search"),
+      mrow(k("←", "↑", "↓", "→"), "Move between machines"),
+      mrow(`${k("Home")} / ${k("End")}`, "First / last machine"),
+      mrow(k("Enter"), "Connect"),
+      mrow(k(`${mod}+Enter`), "Connect in a new window"),
+      mrow(k("Shift+F10"), "Machine menu"),
+    ].join("")}</table>`;
+  }
   if (plat.mobile) {
     html += `<h4>Touch</h4><table class="keys">${[
       row("Drag", "Move the pointer"),
@@ -2553,15 +2317,26 @@ async function boot() {
   initBackground();
   initSharing();
   initMacSharing();
-  if (plat.discovery) {
-    loadPeers();
-  } else {
-    $("tailnet-section").classList.add("hidden");
-    $("refresh").classList.add("hidden");
-    $("manual-title").textContent = "Add a machine";
-    $<HTMLInputElement>("manual-host").placeholder = "Tailscale IP or MagicDNS name";
-    renderSaved();
-  }
+  ws = initWorkspace({
+    mobile: plat.mobile,
+    discovery: plat.discovery,
+    savePasswords: plat.savePasswords,
+    secretStore: plat.secretStore,
+    listPeers: () => invoke("list_peers"),
+    probe: (host, port) => invoke<boolean>("probe", { host, port }),
+    tabState,
+    connect: (t, newWindow) => (newWindow && !plat.mobile ? openInNewWindow(t) : openLogin(t)),
+    check: (t, item) => checkMachine(t, item),
+    wake: (t) => void wakeMachine(t),
+    settings: openMachine,
+    patch: (host, p) => prefs.set(host, p as HostPrefs),
+    forget: (host) => prefs.forget(host),
+    toast,
+    announce,
+    newWindow: () => openInNewWindow(null),
+    shortcuts: openShortcuts,
+    homeShown: () => !$("home").classList.contains("hidden"),
+  });
 }
 
 dg.initDiag({

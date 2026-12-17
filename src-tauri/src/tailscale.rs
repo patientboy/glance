@@ -11,6 +11,9 @@ pub struct Peer {
     pub ip: String,
     pub os: String,
     pub online: bool,
+    /// The peer's ACL tags (`tag:name`), allowlisted by `parse_tags`. Labels only: nothing
+    /// uses them to decide access (WI-005).
+    pub tags: Vec<String>,
 }
 
 fn tailscale_exe() -> String {
@@ -192,20 +195,57 @@ pub async fn peers() -> Result<Vec<Peer>, String> {
 fn to_peer(p: &Value) -> Option<Peer> {
     let ips: Vec<&str> = p["TailscaleIPs"].as_array()?.iter().filter_map(|v| v.as_str()).collect();
     let ip = ips.iter().find(|ip| !ip.contains(':')).or(ips.first())?.to_string();
-    let dns_name = p["DNSName"].as_str().unwrap_or("").trim_end_matches('.').to_string();
-    let host = p["HostName"].as_str().unwrap_or("");
-    let name = if host.is_empty() || host == "localhost" {
-        dns_name.split('.').next().unwrap_or(&ip).to_string()
+    // Every tailnet member picks its own host name and OS string: cleaned and capped (F-6).
+    let dns_name = clean_text(p["DNSName"].as_str().unwrap_or("").trim_end_matches('.'));
+    let host = clean_text(p["HostName"].as_str().unwrap_or(""));
+    let mut name = if host.is_empty() || host == "localhost" {
+        dns_name.split('.').next().unwrap_or("").to_string()
     } else {
-        host.to_string()
+        host
     };
+    if name.is_empty() {
+        name = ip.clone();
+    }
     Some(Peer {
         name,
         dns_name,
         ip,
-        os: p["OS"].as_str().unwrap_or("").to_string(),
+        os: clean_text(p["OS"].as_str().unwrap_or("")),
         online: p["Online"].as_bool().unwrap_or(false),
+        tags: parse_tags(&p["Tags"]),
     })
+}
+
+/// The longest host name, DNS name or OS string a machine shows (F-6).
+const PEER_TEXT_MAX: usize = 255;
+
+/// Peer-reported text as shown: control and bidi-format characters dropped (they could make one
+/// machine's name look like another's), at most `PEER_TEXT_MAX` characters.
+fn clean_text(s: &str) -> String {
+    s.chars().filter(|&c| !c.is_control() && !is_bidi_format(c)).take(PEER_TEXT_MAX).collect()
+}
+
+fn is_bidi_format(c: char) -> bool {
+    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// At most this many tags per peer.
+const MAX_TAGS: usize = 16;
+
+/// A peer's `Tags`: only strings matching `^tag:[A-Za-z0-9-]{1,63}$`, de-duplicated, sorted, at
+/// most `MAX_TAGS`. Absent, `null` or not an array gives none.
+fn parse_tags(v: &Value) -> Vec<String> {
+    let Some(list) = v.as_array() else { return Vec::new() };
+    let mut tags: Vec<String> = list.iter().filter_map(Value::as_str).filter(|t| is_tag(t)).map(str::to_string).collect();
+    tags.sort();
+    tags.dedup();
+    tags.truncate(MAX_TAGS);
+    tags
+}
+
+fn is_tag(s: &str) -> bool {
+    s.strip_prefix("tag:")
+        .is_some_and(|name| (1..=63).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
 }
 
 /// Runs a command without a console window and returns stdout, or stderr as the error.
@@ -395,5 +435,61 @@ mod tests {
         assert!(id.tagged);
         assert_eq!(id.user_id, None);
         assert_eq!(id.device, "server");
+    }
+
+    /// WI-005 FR-6: `Tags` absent, null, not an array, empty and present.
+    #[test]
+    fn peer_tags_absent_empty_present() {
+        let peer = |tags: &str| {
+            let v: Value = serde_json::from_str(&format!(
+                r#"{{"TailscaleIPs":["100.64.0.1"],"HostName":"box","DNSName":"box.example.ts.net.","OS":"linux","Online":true{tags}}}"#
+            ))
+            .unwrap();
+            to_peer(&v).unwrap().tags
+        };
+        assert!(peer("").is_empty());
+        assert!(peer(r#","Tags":null"#).is_empty());
+        assert!(peer(r#","Tags":[]"#).is_empty());
+        assert!(peer(r#","Tags":"tag:server""#).is_empty());
+        assert_eq!(peer(r#","Tags":["tag:server"]"#), vec!["tag:server".to_string()]);
+    }
+
+    /// WI-005 FR-6, SEC-6: only well-formed tags pass; duplicates go; sorted, at most 16.
+    #[test]
+    fn peer_tags_invalid_dropped_and_capped() {
+        let long = format!("tag:{}", "a".repeat(64));
+        let max = format!("tag:{}", "b".repeat(63));
+        let v = serde_json::json!([
+            5, null, {"a": 1}, "server", "tag:", "tag:with space", "tag:<img>", "tag:ünï", "tag:a_b", long, max,
+            "tag:web", "tag:web", "tag:db-1"
+        ]);
+        assert_eq!(parse_tags(&v), vec![max, "tag:db-1".to_string(), "tag:web".to_string()]);
+        let many: Vec<String> = (0..40).map(|i| format!("tag:t{i:02}")).collect();
+        let got = parse_tags(&serde_json::json!(many));
+        assert_eq!(got.len(), 16);
+        assert_eq!(got.first().map(String::as_str), Some("tag:t00"));
+        assert!(got.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    /// WI-005 SEC-6 (F-6): host name, DNS name and OS lose control and bidi characters and are
+    /// capped at 255 characters; a name that cleans to nothing falls back to the IP.
+    #[test]
+    fn peer_text_cleaned_and_capped() {
+        let v = serde_json::json!({
+            "TailscaleIPs": ["100.64.0.9"],
+            "HostName": "safe\u{202E}gpj.exe\u{0007}\n",
+            "DNSName": format!("{}.example.ts.net.", "d".repeat(400)),
+            "OS": format!("lin\u{2066}ux{}", "x".repeat(300)),
+            "Online": true
+        });
+        let p = to_peer(&v).unwrap();
+        assert_eq!(p.name, "safegpj.exe");
+        assert_eq!(p.dns_name.chars().count(), 255);
+        assert_eq!(p.os.chars().count(), 255);
+        assert!(p.os.starts_with("linux"));
+        let v = serde_json::json!({"TailscaleIPs": ["100.64.0.10"], "HostName": "\u{200F}\u{2069}", "DNSName": "", "Online": false});
+        assert_eq!(to_peer(&v).unwrap().name, "100.64.0.10");
+        let v = serde_json::json!({"TailscaleIPs": ["100.64.0.11"], "HostName": "localhost", "DNSName": "pi.example.ts.net."});
+        assert_eq!(to_peer(&v).unwrap().name, "pi");
     }
 }

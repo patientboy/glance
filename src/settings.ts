@@ -243,6 +243,9 @@ export function initSettings(opts: Opts) {
   const open = () => {
     syncTheme();
     syncMode();
+    // "This computer" goes with its heading when none of its settings apply (phones, WI-005 UX-5).
+    const mine = $("set-this");
+    mine.classList.toggle("hidden", [...mine.querySelectorAll(".field")].every((f) => f.classList.contains("hidden")));
     dlg.showModal();
   };
   document.querySelectorAll("[data-settings]").forEach((b) => b.addEventListener("click", open));

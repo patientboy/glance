@@ -6,7 +6,7 @@
     <title>Glance</title>
   </head>
   <body>
-    <!-- Home: tailnet machines -->
+    <!-- Home: the machines workspace (WI-005) -->
     <!-- Open machines, one tab each (desktop). Empty space drags the window. -->
     <div id="tabbar" data-tauri-drag-region>
       <div id="tabs" data-tauri-drag-region></div>
@@ -35,14 +35,13 @@
           <span data-tauri-drag-region>Glance</span>
         </div>
         <label class="search">
+          <span class="sr-only">Search machines</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><circle cx="10.5" cy="10.5" r="7"/><line x1="15.5" y1="15.5" x2="21" y2="21"/></svg>
-          <input id="search" placeholder="Search machines" autocomplete="off" spellcheck="false" />
+          <input id="search" placeholder="Search machines" autocomplete="off" spellcheck="false" aria-keyshortcuts="/ Control+F" />
+          <kbd class="search-key" aria-hidden="true">/</kbd>
         </label>
-        <button id="refresh" class="icon-btn" title="Refresh">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><path d="M20 13A8 8 0 1 1 12 5"/><polyline points="9,2 12,5 9,8"/></svg>
-        </button>
-        <button class="icon-btn" title="Settings" data-settings>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><path d="M9.45 5.7L10.02 2.71L13.98 2.71L14.55 5.7A6.8 6.8 0 0 1 16.19 6.64L19.06 5.64L21.04 9.06L18.73 11.05A6.8 6.8 0 0 1 18.73 12.95L21.04 14.94L19.06 18.36L16.19 17.36A6.8 6.8 0 0 1 14.55 18.3L13.98 21.29L10.02 21.29L9.45 18.3A6.8 6.8 0 0 1 7.81 17.36L4.94 18.36L2.96 14.94L5.27 12.95A6.8 6.8 0 0 1 5.27 11.05L2.96 9.06L4.94 5.64L7.81 6.64A6.8 6.8 0 0 1 9.45 5.7Z"/><circle cx="12" cy="12" r="3"/></svg>
+        <button type="button" id="app-menu-btn" class="icon-btn app-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="app-menu" aria-label="Glance menu" title="Glance menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
         </button>
         <div class="win-ctrls" id="home-ctrls">
           <button type="button" class="win-btn" data-win="min" title="Minimize" tabindex="-1">
@@ -58,6 +57,20 @@
         </div>
       </header>
 
+      <!-- App menu (UX-4): static, so Settings keeps data-settings and the links data-ext. -->
+      <div id="app-menu" class="menu app-menu hidden" role="menu" aria-label="Glance menu">
+        <button type="button" class="menu-item" role="menuitem" tabindex="-1" data-app="add"><span class="mi-label">Add machine by address…</span></button>
+        <button type="button" class="menu-item desktop-only" role="menuitem" tabindex="-1" data-app="refresh"><span class="mi-label">Refresh machines</span></button>
+        <button type="button" class="menu-item desktop-only" role="menuitem" tabindex="-1" data-app="window"><span class="mi-label">New window</span></button>
+        <div class="menu-sep" role="separator"></div>
+        <button type="button" class="menu-item" role="menuitem" tabindex="-1" data-app="shortcuts"><span class="mi-label">Keyboard shortcuts</span></button>
+        <button type="button" class="menu-item" role="menuitem" tabindex="-1" data-guide><span class="mi-label">Tailscale setup guide</span></button>
+        <a class="menu-item" role="menuitem" tabindex="-1" href="https://github.com/patientboy/glance/blob/main/docs/screen-sharing.md" data-ext><span class="mi-label">Screen sharing setup</span></a>
+        <a class="menu-item" role="menuitem" tabindex="-1" href="https://github.com/patientboy/glance/releases" data-ext><span class="mi-label">Release notes</span></a>
+        <div class="menu-sep" role="separator"></div>
+        <button type="button" class="menu-item" role="menuitem" tabindex="-1" data-settings><span class="mi-label">Settings…</span></button>
+      </div>
+
       <div id="share-banner" class="update-banner share-banner hidden">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><path d="M2.5 12A11 11 0 0 1 21.5 12A11 11 0 0 1 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
         <span id="share-text"></span>
@@ -72,42 +85,118 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
         </button>
       </div>
+      <!-- Tailscale not running or not installed (desktop only, UX-8) -->
+      <div id="ws-banner" class="ws-banner hidden" role="status">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><path d="M10.9 4.91Q12 3 13.1 4.91L20.4 17.59Q21.5 19.5 19.3 19.5L4.7 19.5Q2.5 19.5 3.6 17.59Z"/><line x1="12" y1="9.5" x2="12" y2="13"/><path d="M12 16.5h.01"/></svg>
+        <span id="ws-banner-text"></span>
+        <button type="button" class="link" data-guide>Open the setup guide</button>
+      </div>
 
-      <main class="home-main">
-        <div id="saved-section" class="hidden">
-          <div class="section-head"><h2>Saved machines</h2></div>
-          <div id="saved" class="grid"></div>
-        </div>
-
-        <div id="tailnet-section">
-          <div class="section-head">
-            <h2>Your tailnet</h2>
-            <span id="tailnet-status" class="muted"></span>
+      <!-- Machines workspace (WI-005): lists on the left, one list of machines beside them -->
+      <div class="ws">
+        <nav id="side" aria-label="Machine lists"></nav>
+        <main class="pane">
+          <div class="ws-tb">
+            <button type="button" class="btn" id="scope-btn" aria-haspopup="menu" aria-expanded="false">
+              <span id="scope-lb"></span><span class="n" id="scope-n"></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><polyline points="6,9 12,15 18,9"/></svg>
+            </button>
+            <h2 id="ws-title"></h2>
+            <span class="n" id="ws-count"></span>
+            <button type="button" class="btn" id="filt-btn" aria-haspopup="dialog" aria-label="Filter and sort" title="Filter and sort">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="17" x2="14" y2="17"/></svg>
+              <span class="badge hidden" id="filt-badge" aria-hidden="true"></span>
+            </button>
+            <label class="ws-sort">Sort
+              <select id="sort">
+                <option value="smart">Smart</option>
+                <option value="name">Name</option>
+                <option value="used">Last used</option>
+                <option value="status">Status</option>
+              </select>
+            </label>
+            <div class="seg" role="group" aria-label="View">
+              <button type="button" id="v-grid" aria-label="Grid" title="Grid" aria-pressed="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>
+              </button>
+              <button type="button" id="v-list" aria-label="List" title="List" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><line x1="9" y1="6.5" x2="20" y2="6.5"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="17.5" x2="20" y2="17.5"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></svg>
+              </button>
+            </div>
+            <button type="button" class="btn" id="add-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span class="add-lb">Add machine…</span>
+            </button>
           </div>
-          <div id="peers" class="grid"></div>
-          <div id="peers-empty" class="empty hidden"></div>
-        </div>
-
-        <div class="section-head manual-head"><h2 id="manual-title">Connect to an address</h2></div>
-        <form id="manual-form" class="manual">
-          <input id="manual-host" placeholder="hostname, MagicDNS name or IP (optionally :port)" autocomplete="off" spellcheck="false" />
-          <button class="btn primary" type="submit">Connect</button>
-        </form>
-      </main>
-
-      <footer class="home-foot">
-        <span>Built for <a href="https://tailscale.com" data-ext>Tailscale</a></span>
-        <span class="sep">·</span>
-        <button type="button" class="link" data-guide>Tailscale setup guide</button>
-        <span class="sep">·</span>
-        <a href="https://github.com/patientboy/glance/blob/main/docs/screen-sharing.md" data-ext>Screen sharing setup</a>
-        <span class="sep">·</span>
-        <a href="https://github.com/patientboy/glance" data-ext>Source on GitHub</a>
-      </footer>
+          <div class="chips" id="chips" role="group" aria-label="Filters">
+            <button type="button" class="chip" data-chip="stat:online" aria-pressed="false">Online<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.6"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+            <button type="button" class="chip" data-chip="stat:vnc" aria-pressed="false">Screen sharing<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.6"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+            <span class="vsep" aria-hidden="true"></span>
+            <button type="button" class="chip" data-chip="os:macOS" aria-pressed="false">macOS<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.6"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+            <button type="button" class="chip" data-chip="os:Windows" aria-pressed="false">Windows<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.6"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+            <button type="button" class="chip" data-chip="os:Linux" aria-pressed="false">Linux<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.6"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+            <button type="button" class="chip" data-chip="os:Other" aria-pressed="false">Other<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.6"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+            <button type="button" class="link chips-clear hidden" id="chips-clear" data-chip="clear">Clear all</button>
+          </div>
+          <div id="list" aria-busy="true"></div>
+        </main>
+      </div>
     </section>
 
     <div id="toast" class="toast hidden" aria-hidden="true"></div>
     <div id="toast-live" class="sr-only" role="status" aria-live="polite"></div>
+
+    <!-- Workspace questions: New group, Rename, Remove, Add machine... (WI-005 UX-1, UX-2) -->
+    <dialog id="ask" aria-labelledby="ask-title">
+      <form id="ask-form" method="dialog" novalidate>
+        <h3 id="ask-title"></h3>
+        <p id="ask-text" class="muted ask-text"></p>
+        <label class="field" id="ask-f1">
+          <span id="ask-l1"></span>
+          <input id="ask-i1" autocomplete="off" spellcheck="false" aria-describedby="ask-e1 ask-h1" />
+          <span class="hint err hidden" id="ask-e1" role="alert"></span>
+          <span class="hint hidden" id="ask-h1"></span>
+        </label>
+        <label class="field" id="ask-f2">
+          <span id="ask-l2"></span>
+          <input id="ask-i2" autocomplete="off" spellcheck="false" aria-describedby="ask-h2" />
+          <span class="hint hidden" id="ask-h2"></span>
+        </label>
+        <div class="dlg-actions">
+          <button type="button" class="btn" id="ask-cancel">Cancel</button>
+          <button type="submit" class="btn primary" id="ask-ok">OK</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Phone: filters and sort (FR-14) -->
+    <dialog id="filters" class="sheet" aria-labelledby="filters-title">
+      <h3 id="filters-title">Filter and sort</h3>
+      <h4 class="eyebrow">Status</h4>
+      <div class="chips" role="group" aria-label="Status">
+        <button type="button" class="chip" data-chip="stat:" aria-pressed="true">Any</button>
+        <button type="button" class="chip" data-chip="stat:online" aria-pressed="false">Online</button>
+        <button type="button" class="chip" data-chip="stat:vnc" aria-pressed="false">Screen sharing</button>
+      </div>
+      <h4 class="eyebrow">Operating system</h4>
+      <div class="chips" role="group" aria-label="Operating system">
+        <button type="button" class="chip" data-chip="os:macOS" aria-pressed="false">macOS</button>
+        <button type="button" class="chip" data-chip="os:Windows" aria-pressed="false">Windows</button>
+        <button type="button" class="chip" data-chip="os:Linux" aria-pressed="false">Linux</button>
+        <button type="button" class="chip" data-chip="os:Other" aria-pressed="false">Other</button>
+      </div>
+      <h4 class="eyebrow">Sort</h4>
+      <select id="sh-sort" aria-label="Sort">
+        <option value="smart">Smart</option>
+        <option value="name">Name</option>
+        <option value="used">Last used</option>
+        <option value="status">Status</option>
+      </select>
+      <div class="dlg-actions">
+        <button type="button" class="btn" id="sh-clear">Clear all</button>
+        <button type="button" class="btn primary" id="sh-done">Done</button>
+      </div>
+    </dialog>
 
     <!-- Per-machine settings -->
     <dialog id="machine">
@@ -189,7 +278,7 @@
         </div>
         <div>
           <h3>Keyboard shortcuts</h3>
-          <div class="muted">Everything else goes to the remote machine</div>
+          <div class="muted">In a session, everything else goes to the remote machine.</div>
         </div>
         <button type="button" class="icon-btn dlg-close" id="shortcuts-close" title="Close">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
@@ -213,14 +302,20 @@
         </button>
       </div>
 
+      <section class="set-sec" aria-labelledby="set-h-look">
+      <h4 class="eyebrow" id="set-h-look">Appearance</h4>
       <div class="field">
-        <span>Appearance</span>
+        <span>Theme</span>
         <div class="segmented" id="theme-seg">
           <button type="button" data-theme="system">System</button>
           <button type="button" data-theme="light">Light</button>
           <button type="button" data-theme="dark">Dark</button>
         </div>
       </div>
+      </section>
+
+      <section class="set-sec" id="set-this" aria-labelledby="set-h-this">
+      <h4 class="eyebrow" id="set-h-this">This computer</h4>
 
       <div class="field hidden" id="share-field">
         <span>Share this computer</span>
@@ -260,6 +355,10 @@
         <label class="check"><input id="autostart-on" type="checkbox" /><span>Start Glance in the background when I sign in</span></label>
         <div class="hint" id="autostart-status"></div>
       </div>
+      </section>
+
+      <section class="set-sec" aria-labelledby="set-h-upd">
+      <h4 class="eyebrow" id="set-h-upd">Updates</h4>
 
       <div class="field">
         <span>Updates</span>
@@ -275,6 +374,7 @@
         <button type="button" class="btn" id="upd-check">Check now</button>
         <span id="upd-status" class="upd-status"></span>
       </div>
+      </section>
 
       <div class="settings-links">
         <button type="button" class="link" data-guide>Tailscale setup guide</button>
@@ -282,6 +382,8 @@
         <a href="https://github.com/patientboy/glance/blob/main/docs/screen-sharing.md" data-ext>Screen sharing setup</a>
         <span class="sep">·</span>
         <a href="https://github.com/patientboy/glance/releases" data-ext>Release notes</a>
+        <span class="sep">·</span>
+        <a href="https://github.com/patientboy/glance" data-ext>Source on GitHub</a>
       </div>
     </dialog>
 
@@ -347,14 +449,14 @@
 
         <h4><span class="step">4</span>Connect</h4>
         <p class="guide-desktop">
-          Open Glance with Tailscale running. Machines with a reachable VNC server get a green <b>Screen Sharing</b>
-          badge. Click one and log in. For another port, type <span class="mono">name:5901</span> under
-          <b>Connect to an address</b>.
+          Open Glance with Tailscale running. Machines with a reachable VNC server read
+          <b>Screen sharing</b>. Click one and log in. For another port, choose <b>Add machine…</b> and type
+          <span class="mono">name:5901</span>.
         </p>
         <p class="guide-mobile">
           Turn on the Tailscale app's VPN, then add a machine by its MagicDNS name or
-          <span class="mono">100.x.y.z</span> address (tap it in the Tailscale app to copy). It stays under
-          <b>Saved machines</b> after that.
+          <span class="mono">100.x.y.z</span> address (tap it in the Tailscale app to copy) with
+          <b>Add machine…</b>. It stays in your list after that.
         </p>
 
         <h4>Keep machines reachable</h4>
