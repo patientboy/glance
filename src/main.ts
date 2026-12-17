@@ -565,7 +565,13 @@ async function startSession(t: Target, username: string, password: string, q: Qu
   const opts = automatic
     ? { host: t.host, port: t.port, username, password, quality: q, trust: null, unverified: null, automatic: true }
     : { host: t.host, port: t.port, username, password, quality: q, trust: answer.trust ?? null, unverified: answer.unverified ?? null };
-  await invoke("connect", { sid: s.sid, opts, onEvent: channel });
+  try {
+    await invoke("connect", { sid: s.sid, opts, onEvent: channel });
+  } catch (e) {
+    // A first connect that failed never becomes a tab: Rust forgets its record too.
+    if (!tab) invoke("disconnect", { sid: s.sid }).catch(() => {});
+    throw e;
+  }
   // Closed, stopped or superseded meanwhile: Rust has dropped it; so does the page.
   if (s.gone || my !== s.gen) throw CANCELLED;
   // Only after it worked: Reconnect may answer the same warning again, never "remember" it.
@@ -646,6 +652,7 @@ function switchTo(t: Tab) {
   showToolbar();
   canvas.focus();
   // A tab that dropped shows its card (mid-retry: focus on Stop, keys ignored for a moment).
+  if (t.retry) t.retry.graceUntil = Date.now() + rc.KEY_GRACE_MS;
   if (t.closed !== null || t.retry) renderOverlay(t, true);
   else hideOverlay();
 }

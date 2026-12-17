@@ -64,12 +64,14 @@ struct Resume {
     once_login: Option<rfb::trust::Login>,
 }
 
-/// The per-tab records and the per-endpoint count of password-sending automatic tries. The lock
-/// around it is never held across an await.
+/// The per-tab records, the per-endpoint count of password-sending automatic tries, and the
+/// automatic tries in flight per endpoint (each may send, so each holds one of the 8 until it
+/// finishes). The lock around it is never held across an await.
 #[derive(Default)]
 struct Tabs {
     tabs: HashMap<String, TabState>,
     sends: HashMap<String, u8>,
+    in_flight: HashMap<String, u8>,
 }
 
 /// What `begin` hands the try.
@@ -95,10 +97,15 @@ impl Tabs {
             if tab.session.as_ref().is_some_and(|s| !s.ended()) {
                 return refuse("This tab is still connected.");
             }
-            if self.sends.get(endpoint).copied().unwrap_or(0) >= MAX_AUTOMATIC_SENDS {
+            // Tries in flight count as sent until they finish, so tabs trying at the same time
+            // can't go past the limit between them.
+            let sent = self.sends.get(endpoint).copied().unwrap_or(0);
+            let flying = self.in_flight.get(endpoint).copied().unwrap_or(0);
+            if sent.saturating_add(flying) >= MAX_AUTOMATIC_SENDS {
                 return refuse("Glance tried 8 times.");
             }
             resume = r.once_login;
+            *self.in_flight.entry(endpoint.to_string()).or_default() += 1;
         }
         let tab = self.tabs.entry(label.to_string()).or_default();
         tab.gen += 1;
@@ -110,8 +117,9 @@ impl Tabs {
         Ok(Ticket { gen: tab.gen, cancel: rx, resume })
     }
 
-    /// The end of a try. The session is installed only if the tab still exists and no newer try
-    /// started; otherwise it is dropped (closing the socket) and the result is `cancelled`.
+    /// The end of a try (`connect` calls it for every try `begin` let start). The session is
+    /// installed only if the tab still exists and no newer try started; otherwise it is dropped
+    /// (closing the socket) and the result is `cancelled`.
     fn finish(
         &mut self,
         label: &str,
@@ -121,9 +129,17 @@ impl Tabs {
         sent: bool,
         result: anyhow::Result<rfb::Session>,
     ) -> Result<(), rfb::Failure> {
-        if automatic && sent {
-            let n = self.sends.entry(endpoint.to_string()).or_default();
-            *n = n.saturating_add(1);
+        if automatic {
+            if let Some(n) = self.in_flight.get_mut(endpoint) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    self.in_flight.remove(endpoint);
+                }
+            }
+            if sent {
+                let n = self.sends.entry(endpoint.to_string()).or_default();
+                *n = n.saturating_add(1);
+            }
         }
         let cancelled = || rfb::Failure::new(rfb::FailKind::Cancelled, "Cancelled.");
         let Some(tab) = self.tabs.get_mut(label).filter(|t| t.gen == gen) else {
@@ -295,8 +311,16 @@ mod tab_state_tests {
         t.finish(label, k.gen, EP, false, true, Ok(session(once, ended).0)).unwrap();
     }
 
+    /// Whether an automatic try is refused. One that starts is finished at once (as `connect`
+    /// always does), giving its place back.
     fn refused(t: &mut Tabs, label: &str) -> bool {
-        matches!(t.begin(label, EP, true), Err(Failure { kind: FailKind::NotResumable, .. }))
+        match t.begin(label, EP, true) {
+            Err(f) => f.kind == FailKind::NotResumable,
+            Ok(k) => {
+                let _ = t.finish(label, k.gen, EP, true, false, err(FailKind::Cancelled));
+                false
+            }
+        }
     }
 
     /// SEC-5 / W-04: a try that finishes after its tab went away, or after a newer try, is
@@ -393,6 +417,7 @@ mod tab_state_tests {
         let k = t.begin("w:c", EP, true).unwrap();
         t.finish("w:c", k.gen, EP, true, true, Ok(session(None, true).0)).unwrap();
         assert!(!t.sends.contains_key(EP));
+        assert!(!t.in_flight.contains_key(EP), "every finished try gave its place back");
         assert_eq!(t.tabs["w:c"].resume.as_ref().unwrap().once_login, Some(Login::Vnc), "kept from before");
         // A cancelled automatic try that had sent the password still counts.
         let k = t.begin("w:c", EP, true).unwrap();
@@ -404,6 +429,31 @@ mod tab_state_tests {
         connected(&mut t, "w:d", None, true);
         t.forget_endpoint(EP);
         assert!(refused(&mut t, "w:d"));
+    }
+
+    /// SEC-3 (C-1): tabs trying the same machine at once share the 8. A try in flight holds its
+    /// place until it finishes, however it ends.
+    #[tokio::test]
+    async fn parallel_tries_share_the_limit() {
+        let mut t = Tabs::default();
+        connected(&mut t, "w:a", Some(Login::Ard), true);
+        connected(&mut t, "w:b", Some(Login::Ard), true);
+        t.sends.insert(EP.into(), MAX_AUTOMATIC_SENDS - 1);
+        let a = t.begin("w:a", EP, true).unwrap();
+        assert!(refused(&mut t, "w:b"), "the 8th place is taken by A's try");
+        // A ends without sending: its place is free again.
+        let _ = t.finish("w:a", a.gen, EP, true, false, err(FailKind::Unreachable));
+        let b = t.begin("w:b", EP, true).unwrap();
+        assert!(refused(&mut t, "w:a"));
+        // B is cancelled after sending: it counts, and the limit is reached for good.
+        t.tabs.remove("w:b");
+        let _ = t.finish("w:b", b.gen, EP, true, true, err(FailKind::Cancelled));
+        assert_eq!(t.sends[EP], MAX_AUTOMATIC_SENDS);
+        assert!(!t.in_flight.contains_key(EP));
+        assert!(refused(&mut t, "w:a"));
+        // Manual connects never take a place.
+        connected(&mut t, "w:c", None, true);
+        assert!(!t.in_flight.contains_key(EP));
     }
 
     /// SEC-4: an automatic try carries no approval from the page.

@@ -2,6 +2,8 @@
 
 Gate: READY
 
+Checks: PASS
+
 Built to `02-design.md` revision 2, ADR-003, `03-security-review.md` (SEC-1 to SEC-10),
 `04-ux-review.md` (UX-1 to UX-6) and the owner's decisions in `00-request.md`, on branch
 `wi-003-automatic-reconnect`. Nothing committed. No new npm or Rust dependency, no new Tauri
@@ -106,7 +108,8 @@ the page's first, unmocked load.
    Before, the session's reader waited forever after an integrity failure (a released defect found
    while writing `tampered_stream_is_not_retried`); now it ends as `tampered`.
 4. **Some `secure.rs` failures stay `other`** (RSA key size, VeNCrypt version, TLS start, invalid
-   session key): not retryable either way; only the sites the design names are typed.
+   session key): not retryable either way; only the sites the design names are typed. (Since the
+   review fixes, a TLS record that fails its integrity check is `tampered`: C-2.)
 5. **"Not connected: this login wasn't approved"** (the fail-closed guard) is `unverified`, so the
    page shows "Check before reconnecting", which is true.
 6. **Endpoint-wide clearing clears `resume`** (the reuse grant) in every tab on that endpoint; the
@@ -116,7 +119,8 @@ the page's first, unmocked load.
    ones that gave up, failed, stopped or need a check: those wait for the person. FR-10 says "a
    dropped tab"; this keeps Stop and the Check card meaningful.
 9. **Key grace also applies to `keyup`**, so a Space released after the card appears can't press
-   a button; the grace is not re-armed when switching to a tab that is mid-retry.
+   a button. (Since the review fixes it is also re-armed when switching to a tab that is
+   mid-retry: R-4.)
 10. **"Reconnect now" after 8 tries this drop** goes straight to "Couldn't reconnect" rather than
     a ninth page try (Rust would refuse it anyway with `notResumable`).
 11. **`tailscale::self_status` uses only the fixed install paths** (R-1's recommendation adopted);
@@ -128,6 +132,50 @@ the page's first, unmocked load.
     `secure.rs` (it needs that module's fake server).
 13. **The carriage test drives the handshake through `start_over`** with made-up peer and local
     addresses: a test socket can't have 100.x addresses. `start` uses the same `tailnet_for`.
+14. **Any socket error after the session is established ends it as `dropped`** (review fix
+    R-1). The design listed six io kinds as `dropped`; once the session is up, Glance now treats
+    any `io::Error` from the transport (for example HostUnreachable, NetworkDown or an
+    uncategorised Windows WSAENETRESET) as a lost connection, so FR-1's "I/O error mid-session" is
+    retried. Before the session is established, the design's six kinds still apply. Between
+    sending the password and the answer, everything is still `loginFailed` (SEC-2). Errors that
+    aren't the socket (protocol, decoding) keep their own kind.
+15. **A background tab also raises a toast when a try fails for another reason that isn't
+    retried** (for example a wrong password): "Couldn't reconnect to {machine}.", error style. The
+    UX review named only gave up and Check; this tab needs the person too. Recorded in
+    `docs/design/ux-guide.md` (Session status) after the UX verify (its finding 2).
 
 QA-01: `src/reconnect.ts` holds the pure rules and is tested with `node --test` (Node 22+ strips
 the types), no dependency added.
+
+## Review fixes
+
+One round, after the code review (`05-code-review.md`), the security code review (`03-security-review.md`,
+"Code review") and the UX verify (`04-ux-verify.md`), all PASS on `cab1c6a`.
+
+| Finding | Fix | Test |
+|---|---|---|
+| R-1 some mid-session socket errors were `other` | `rfb/mod.rs` `end_kind`: after the session is established, any `io::Error` in the chain is `dropped` ("The machine closed the connection."). This applies to plain VNC, ARD and VeNCrypt (their reads fail with the socket's error) and to RSA-AES (below). `kind_of` and `attempt_failure` are unchanged, so the rules before the session and in the password-sent phase stay as designed. Deviation 14. | `rfb::tests::mid_session_socket_errors_are_dropped`: a working session whose socket fails with HostUnreachable, NetworkUnreachable, NetworkDown, AddrNotAvailable, or an error with no kind ends with one retryable CLOSED of kind `dropped`. The same error before the session stays `other`; after the password was sent, it stays `loginFailed`; protocol and decoding errors keep their kind. |
+| R-2 an RSA-AES reset read "The connection was closed." | `Phase` gains `lost`. `decrypt_pump` sets it when the raw socket fails, i.e. anything but a close between messages, including a close in the middle of a frame. It sets it before closing the plaintext side, and `end_kind` then reports `dropped`. | `rfb::secure::tests::rsa_aes_socket_failure_is_dropped`: a reset → `dropped` with Glance's words; a clean close → `closed` |
+| R-3 failed first connects left Rust records | `main.ts` `startSession`: when a first connect (no tab yet) fails, the page calls `disconnect` for its `sid`, which removes the record. This is done in the page because only the page knows that the tab will never exist. A manual Reconnect in an existing tab keeps its record. | covered by typecheck and build only; not exercised in the preview this round |
+| R-4 key grace not re-armed on switching | `main.ts` `switchTo` sets `graceUntil` to now + 1 s when the tab is mid-retry, before the card takes focus | typecheck and build; not exercised in the preview this round |
+| R-5 / C-2 (second half) tasks registered after the reader starts | `start_on_with` spawns the writer and the stats ticker, fills `others` (with the crypto pumps), and only then spawns the reader | the existing session tests (`session_end_kinds`, `silent_server_is_noticed`, `answering_server_stays_up`) |
+| C-1 the 8-send cap was checked, not reserved | `lib.rs` `Tabs.in_flight` (per endpoint): `begin` refuses an automatic try when sends plus tries in flight reach 8, and otherwise takes a place. `finish` gives the place back and counts the send if the password went out. `connect` calls `finish` for every try `begin` started, including cancelled ones. | `tab_state_tests::parallel_tries_share_the_limit`: two tabs at 7 sends, the second `begin` is `notResumable`; a try that ends without sending frees its place; a cancelled try that sent counts; manual connects take no place. `tab_state_stops_resuming` also checks that every finished try gave its place back. |
+| C-2 (first half) a VeNCrypt TLS record failure ended as `other` | `kind_of`: an `io::Error` whose inner error is `rustls::Error::DecryptError`, or a received `bad_record_mac` / `decrypt_error` alert, is `tampered`. These are told apart by type through `io::Error::get_ref`, with no string matching. rustls was already a dependency. Other rustls errors stay `other` before the session and become `dropped` mid-session. | `rfb::secure::tests::tls_record_tampering_is_told_apart`: real rustls client and server through a relay that flips one byte of a record after the handshake → `tampered`, not retryable, both in `kind_of` and in `end_kind`; an `io::Error` carrying the same words is not `tampered`; the alert case |
+| Threat model | B4: the cap now counts tries in flight and parallel tabs share the 8, and the `tailscale status` process is listed. B5: the cap is across all tabs. B1: the R-3 (check-then-use) and F-9 (MagicDNS reassignment) residuals, and TLS integrity failures → `tampered`. Review log entry added. | — |
+| UX verify finding 2 (the coordinator's "finding 1") | `docs/design/ux-guide.md` Session status: a background tab also toasts on other failures that aren't retried; recorded as deviation 15 | — |
+
+The test helper `refused` (`lib.rs` tests) now finishes a try that `begin` let start, as
+`connect` always does, so the tests never leave a place taken.
+
+### Command results after the review fixes (Windows 11, this machine, 2026-12-16)
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | passed (exit 0) |
+| `npm run check:style` | passed ("check:style passed: contrast, signal roles, literals, distinctness, icon sources.") |
+| `npm run test:style` | 17 tests, 17 pass, 0 fail |
+| `npm run test:pipeline` | 8 tests, 8 pass, 0 fail |
+| `npm run test:reconnect` | 7 tests, 7 pass, 0 fail |
+| `npm run build` | passed |
+| `cargo clippy --all-targets` | 0 errors; lib 16 warnings, lib test 19 warnings, the same as before the fixes, with none in changed code |
+| `cargo test --lib` | 71 passed, 0 failed (4 new since `cab1c6a`), run 3 times without a failure |

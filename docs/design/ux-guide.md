@@ -99,7 +99,11 @@ progress are neutral. A new hue is added only for a meaning, at the same lightne
 - Tab strip status replaces the OS icon: two-arrow sync glyph (muted, never animated) = reconnecting
   or waiting for a network; warning triangle in `--warn` = needs the person; OS icon in `--err`
   with strikethrough (`.off`) = disconnected. A tooltip names the state. Only outcomes that need the
-  person raise a toast for a background tab.
+  person raise a toast for a background tab: Check ("{machine} needs you to check something before
+  it can reconnect."), gave up, and any other failure that stops the retrying, such as a wrong
+  password (both "Couldn't reconnect to {machine}.", error style). Never one for a try or a success.
+  (The last case was added in the WI-003 build, beyond the UX review's list; see its
+  `05-implementation.md`.)
 
 ## Icons
 

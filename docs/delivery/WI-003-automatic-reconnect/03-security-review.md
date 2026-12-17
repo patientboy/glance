@@ -238,3 +238,64 @@ Added: **SEC-10** (R-2). The step-1 early review checks SEC-1, SEC-2, SEC-3 and 
 the UI is built.
 
 Gate line updated: PASS WITH CONDITIONS.
+
+## Code review
+
+Mode: code, 2026-12-16. Commit `cab1c6a` (`git diff 77a17f4 cab1c6a`). Read: `lib.rs` `Tabs`/
+`connect`/`disconnect`/`forget_server_identity`; `rfb/mod.rs` `ConnectOptions`, `FailKind`,
+`kind_of`, `Phase`, `attempt_failure`, `start`, `tailnet_for`, `start_on_with`, `handshake`,
+`end_kind`, `watchdog`, `reader_task`; `rfb/secure.rs`, `io.rs`, `batch.rs`, `trust.rs` diffs;
+`tailscale.rs` `self_status`; `src/main.ts` `startSession`, `tryNow`, `resumeRetries`, `withTrust`,
+`untrustedFrom`/`unverifiedFrom`, `sessionClosed`; `src/reconnect.ts`. Ran `cargo test --lib`
+(67 passed) and `node --test scripts/reconnect.test.mjs` (7 passed).
+
+| Cond. | Status | Code | Test (passes) |
+|---|---|---|---|
+| SEC-1 | Met | `mod.rs:370-388` `tailnet_for` (automatic + in range → `carriage`; Unknown → `tailnet=false`; NotCarried → `unreachable` before any RFB byte); `trust.rs:417-418` both `acked` and `resumed` need `tailnet` | `automatic_try_needs_tailscale_to_carry_the_socket` (server gets nothing / only the version; phone and acked arms ask) |
+| SEC-2 | Met | `mark_sent` before the write at `mod.rs:597` (type 2), `:614` (30), `secure.rs:281` (RSA-AES creds), `:398` X509_VNC, `:406` X509_PLAIN; `attempt_failure` (`mod.rs:232`) maps every error and the 45 s timeout while `sent && !accepted` to `loginFailed` | `nothing_after_credentials_is_retryable`, `..._rsa_aes`, `eof_before_hello_is_dropped` |
+| SEC-3 | Met, Low gap C-1 | `lib.rs:98` cap, `:124` count (also when cancelled), `:168-186` clearing (endpoint-wide for the four kinds), `:666` Forget identity | `tab_state_stops_resuming` |
+| SEC-4 | Met | `#[serde(skip)]` `tailnet`/`resume` (`mod.rs:66-71`); `automatic_opts` `lib.rs:201`; `begin` refuses without a same-endpoint record, while live | `automatic_try_drops_page_approvals`, `resume_only_when_confirmed`, `tab_state_stops_resuming` |
+| SEC-5 / W-04 | Met | `begin` drops old session; `finish` `get_mut(..).filter(gen)` only (`lib.rs:129`), never `entry()`; `select!` on the receiver (`:521`, dropped sender = cancel); no lock across await; `end_window` by prefix | `tab_state_cancel` |
+| SEC-6 | Met | `kind_of` (`mod.rs:172`) `Failure` → `Untrusted` → `Unverified` → io, default `Other`; `read_reason` strips both markers; page `untrustedFrom`/`unverifiedFrom` (`main.ts:1606,1672`) need kind and prefix; `CLOSED` retry bit from Rust | `server_words_dont_change_kind`, `retryable_kinds`, `session_end_kinds` |
+| SEC-7 | Met | ClientInit/ServerInit inside `limits.handshake` (`start_on_with`) | `stalled_server_init_times_out` |
+| SEC-8 | Met | redacting `Debug` (`mod.rs:75`, username too); `TabState`/`Resume` hold no credentials; `Failure` messages never from `opts`; no new log line | `connect_options_debug_hides_password`, `no_secret_in_errors` |
+| SEC-9 | Met | `tryNow` → `startSession(.., {}, true)`; `opts` literal with `trust:null, unverified:null, automatic:true` (`main.ts:565`); `afterFailure` → `check` for untrusted/unverified, no dialog, no further try | `reconnect.test.mjs`; preview recorded in `05-implementation.md` (not re-run here) |
+| SEC-10 | Met | `parse_self_status` parses each entry as `IpAddr` (look-alikes dropped, wrong shape → `None` = Unknown), `carriage` compares `to_canonical()` exactly (`trust.rs:336-379`) | `carriage_rules` |
+
+Owner decision (phones never auto-resend ARD/VNC): met. `MOBILE` skips the probe and `carriage`
+returns Unknown/NotCarried for phones (`trust.rs:365`), so `tailnet=false`, `acked`/`resumed`
+false, and the login stops with `unverified` after the version only (test: phone arm above).
+
+R-1: adopted; `tailscale_exe_fixed` (`tailscale.rs:38`), argument array, no shell, stdin/stderr
+null, `kill_on_drop`, one 3 s limit over both calls (`:78`). Note: the macOS fallbacks
+`/opt/homebrew/bin` and `/usr/local/bin` are usually user-writable, so R-1's residual remains there
+when the app bundle is absent; same standing as R-1 (local write access already beats Glance).
+
+Tried and held: page-set `tailnet`/`resume` (skipped by serde); `automatic` with `trust`/
+`unverified` (dropped); another endpoint or case/port on a record (refused); a changed key or
+downgrade on an automatic try (`untrusted`/`downgrade`, endpoint-wide clear); a server's reason
+text forging a kind or marker; ARD/RSA-AES close or stall after credentials (not retryable);
+CIDR/zone/garbage in `TailscaleIPs` (ignored, fails closed); Running without addresses (`None`);
+a try finishing after close, a newer try or window close (dropped, no record); `tampered` set
+before the plaintext side closes, checked first in `end_kind` and `attempt_failure`; watchdog
+decided on the reader side, one probe outstanding, `silent` aborts writer and crypto tasks.
+
+### C-1 The 8-send cap is checked, not reserved (Low)
+`begin` reads `sends` but the count rises only in `finish`. `resumeRetries` (`main.ts:1517`)
+starts every waiting tab at once, so N tabs on one endpoint at 7 sends make up to 7+N sends.
+Bounded by tabs open to one machine; one tab is serial. Fix (follow-up): count automatic tries in
+flight per endpoint in `begin` and refuse when `sends + in_flight >= 8`. Test: two `begin`s at 7
+→ the second `notResumable`.
+
+### C-2 Notes (Low, no action required)
+- A TLS (VeNCrypt) record failure ends as `other`, not `tampered` (deviation 4): this tab's grant
+  is cleared but not other tabs'; their next try re-checks the pin before any credential.
+- `reader_task` may finish before `others` is filled (`start_on_with`), leaving writer/stats
+  tasks until the `Session` is dropped (next try or tab close). No credential exposure.
+
+### Threat model
+B1, W-03 and W-04 edits are accurate. B4 and B5 say "at most 8" sends per endpoint: true per
+tab, 7+N with concurrent tabs (C-1). B4 could also list the new `tailscale status` process (fixed
+path, fixed arguments). R-3 and F-9 residuals are recorded in ADR-003, not in the threat model.
+
+Security code gate: PASS

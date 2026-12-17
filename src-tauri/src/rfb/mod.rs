@@ -179,6 +179,9 @@ pub fn kind_of(e: &anyhow::Error) -> FailKind {
     if e.chain().any(|c| c.is::<trust::Unverified>()) {
         return FailKind::Unverified;
     }
+    if e.chain().any(tls_record_failed) {
+        return FailKind::Tampered;
+    }
     use std::io::ErrorKind::*;
     let broke = |c: &(dyn std::error::Error + 'static)| {
         c.downcast_ref::<std::io::Error>()
@@ -190,14 +193,32 @@ pub fn kind_of(e: &anyhow::Error) -> FailKind {
     FailKind::Other
 }
 
+/// A TLS record that failed its integrity check, here or at the server (VeNCrypt). rustls
+/// hands it over inside an `io::Error`; it is told apart by type, never by its words.
+fn tls_record_failed(c: &(dyn std::error::Error + 'static)) -> bool {
+    use rustls::{AlertDescription as A, Error as E};
+    let Some(inner) = c.downcast_ref::<std::io::Error>().and_then(|io| io.get_ref()) else { return false };
+    matches!(
+        inner.downcast_ref::<E>(),
+        Some(E::DecryptError | E::AlertReceived(A::BadRecordMac | A::DecryptError))
+    )
+}
+
+/// Whether the socket (or the TLS or decryption layer on it) failed: any `io::Error` in the chain.
+fn transport_failed(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<std::io::Error>())
+}
+
 /// How far a login got: once anything derived from the password has been written (`sent`),
 /// nothing is retried until the server has accepted it (`accepted`). `tampered` is set by the
-/// decryption task when a message fails its integrity check.
+/// decryption task when a message fails its integrity check, `lost` when the socket under it
+/// failed (it then closes the plaintext side, which would otherwise read as a clean close).
 #[derive(Default)]
 pub struct Phase {
     sent: AtomicBool,
     accepted: AtomicBool,
     tampered: AtomicBool,
+    lost: AtomicBool,
 }
 
 impl Phase {
@@ -219,6 +240,12 @@ impl Phase {
     }
     pub fn tampered(&self) -> bool {
         self.tampered.load(Ordering::SeqCst)
+    }
+    pub(crate) fn mark_lost(&self) {
+        self.lost.store(true, Ordering::SeqCst);
+    }
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::SeqCst)
     }
     /// Between sending the password and the server's answer.
     fn awaiting_answer(&self) -> bool {
@@ -462,23 +489,23 @@ pub async fn start_on_with(
     let writer = tokio::spawn(async move {
         let _ = writer_loop(w, rx).await;
     });
-    // The reader ends the whole session (all other tasks) when it finishes.
-    let others: Arc<std::sync::Mutex<Vec<AbortHandle>>> = Arc::default();
+    let ticker = tokio::spawn(stats_loop(stats.clone(), sink.clone()));
+    // The reader ends the whole session (all other tasks) when it finishes, so they are all
+    // registered before it starts (it may end at once).
+    let mut rest = vec![writer.abort_handle(), ticker.abort_handle()];
+    rest.extend(crypto_tasks.iter().cloned());
+    let others: Arc<std::sync::Mutex<Vec<AbortHandle>>> = Arc::new(std::sync::Mutex::new(rest));
     let watch = Watch { epoch, seen, limits: limits.liveness };
     let reader = tokio::spawn(reader_task(
         rd,
         tx.clone(),
-        sink.clone(),
+        sink,
         clip,
         width,
         height,
         stats.clone(),
-        End { on_end, phase, others: others.clone(), watch },
+        End { on_end, phase, others, watch },
     ));
-    let ticker = tokio::spawn(stats_loop(stats.clone(), sink));
-    let mut rest = vec![writer.abort_handle(), ticker.abort_handle()];
-    rest.extend(crypto_tasks.iter().cloned());
-    others.lock().unwrap().extend(rest);
     let mut tasks = vec![writer.abort_handle(), reader.abort_handle(), ticker.abort_handle()];
     tasks.extend(crypto_tasks);
     Ok(Session { tx, tasks, stats, once })
@@ -772,10 +799,17 @@ fn end_kind(res: &Result<()>, phase: &Phase) -> (FailKind, String) {
     if phase.tampered() {
         return (FailKind::Tampered, "The encrypted connection was tampered with or got out of step.".into());
     }
+    // The session was established (the login, if any, was accepted), so any failure of the
+    // socket from here on is a lost connection, whatever kind the OS gave it.
+    let dropped = || (FailKind::Dropped, "The machine closed the connection.".to_string());
+    if phase.lost() {
+        return dropped();
+    }
     match res {
         Ok(()) => (FailKind::Closed, "The connection was closed.".into()),
         Err(e) => match kind_of(e) {
-            FailKind::Dropped => (FailKind::Dropped, "The machine closed the connection.".into()),
+            FailKind::Dropped => dropped(),
+            FailKind::Other if transport_failed(e) => dropped(),
             k => (k, format!("{e:#}")),
         },
     }
@@ -1704,8 +1738,26 @@ mod tests {
         F: FnOnce(SrvR, SrvW) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Vec<u8>> + Send,
     {
+        session_ends_with(live, wait, None, then).await
+    }
+
+    /// `session_ends`, where the client's socket reports the server's close as `eof_as`.
+    async fn session_ends_with<F, Fut>(
+        live: Liveness,
+        wait: Duration,
+        eof_as: Option<fn() -> std::io::Error>,
+        then: F,
+    ) -> (Vec<Vec<u8>>, Vec<u8>, Vec<FailKind>)
+    where
+        F: FnOnce(SrvR, SrvW) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Vec<u8>> + Send,
+    {
         let (client, srv) = tokio::io::duplex(1 << 16);
         let (cr, cw) = tokio::io::split(client);
+        let cr: BoxR = match eof_as {
+            Some(e) => Box::new(EofAs(cr, e)),
+            None => Box::new(cr),
+        };
         let (sr, sw) = tokio::io::split(srv);
         let server = tokio::spawn(async move {
             let (sr, sw) = serve_none(sr, sw).await;
@@ -1720,7 +1772,7 @@ mod tests {
         opts.password.clear();
         let limits = Limits { handshake: Duration::from_secs(5), liveness: live };
         let session = start_on_with(
-            Box::new(cr),
+            cr,
             Box::new(cw),
             opts,
             sink,
@@ -1743,6 +1795,66 @@ mod tests {
 
     fn slow() -> Liveness {
         Liveness { tick: Duration::from_millis(20), probe: Duration::from_secs(30), silent: Duration::from_secs(60) }
+    }
+
+    /// Reads like the inner reader, but its end comes as the error `.1` makes.
+    struct EofAs<R>(R, fn() -> std::io::Error);
+
+    impl<R: AsyncRead + Unpin> AsyncRead for EofAs<R> {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let before = buf.filled().len();
+            match std::pin::Pin::new(&mut self.0).poll_read(cx, buf) {
+                std::task::Poll::Ready(Ok(())) if buf.filled().len() == before && buf.remaining() > 0 => {
+                    std::task::Poll::Ready(Err((self.1)()))
+                }
+                other => other,
+            }
+        }
+    }
+
+    /// R-1: once the session is established, any failure of the socket is a lost connection
+    /// (retried), whatever kind the OS gives it. Before that, and between sending the password
+    /// and the answer, the earlier rules hold.
+    #[tokio::test]
+    async fn mid_session_socket_errors_are_dropped() {
+        use std::io::{Error, ErrorKind as K};
+        let errors: [fn() -> Error; 5] = [
+            || K::HostUnreachable.into(),
+            || K::NetworkUnreachable.into(),
+            || K::NetworkDown.into(),
+            || K::AddrNotAvailable.into(),
+            || Error::other("an error the OS gave no kind"), // e.g. WSAENETRESET
+        ];
+        for make in errors {
+            let (closed, _, ends) = session_ends_with(slow(), Duration::from_millis(200), Some(make), |sr, sw| async move {
+                let mut sw = sw;
+                let _ = sw.shutdown().await;
+                drop(sr);
+                Vec::new()
+            })
+            .await;
+            assert_eq!(closed.len(), 1, "{}", make());
+            assert_eq!(&closed[0][..3], &[EV_CLOSED, 1, FailKind::Dropped.byte()], "{}", make());
+            assert_eq!(&closed[0][3..], b"The machine closed the connection.");
+            assert_eq!(ends, [FailKind::Dropped]);
+        }
+        // The same errors before the session: still only the design's six kinds are retried.
+        let unreachable = anyhow::Error::from(Error::from(K::HostUnreachable)).context("Couldn't read");
+        assert_eq!(kind_of(&unreachable), FailKind::Other);
+        // And after the password was sent, nothing is retried.
+        let phase = Phase::default();
+        phase.mark_sent();
+        let e = attempt_failure(anyhow::Error::from(Error::from(K::ConnectionReset)), &phase);
+        assert_eq!(kind_of(&e), FailKind::LoginFailed);
+        // What isn't the socket keeps its own kind mid-session.
+        let (k, _) = end_kind(&Err(fail(FailKind::Protocol, "Unexpected message type 99")), &Phase::default());
+        assert_eq!(k, FailKind::Protocol);
+        let (k, _) = end_kind(&Err(anyhow::anyhow!("Corrupt zlib data")), &Phase::default());
+        assert_eq!(k, FailKind::Other);
     }
 
     /// FR-9 and the session's end kinds: decided where they happen, one CLOSED each.
