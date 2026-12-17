@@ -9,6 +9,8 @@ import { initTouch } from "./touch";
 import { initSoftKeyboard } from "./softkbd";
 import { initSettings } from "./settings";
 import * as rc from "./reconnect";
+import * as dx from "./diagnose";
+import * as dg from "./diagui";
 import "./style.css";
 
 type Peer = { name: string; dnsName: string; ip: string; os: string; online: boolean };
@@ -245,14 +247,38 @@ function wireCard(card: HTMLButtonElement, t: Target, asleep: boolean) {
     cardMenu(more, t, asleep);
   });
   card.append(more);
+  // The menu from the keyboard (UX-4): the Menu key or Shift+F10 on a focused card.
+  card.addEventListener("keydown", (e) => {
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault();
+      cardMenu(more, t, asleep, true);
+    }
+  });
+  card.addEventListener("contextmenu", (e) => {
+    // A keyboard's Menu key also fires this; the keydown above already opened the menu.
+    if (document.querySelector(".menu")) e.preventDefault();
+  });
 }
 
-function cardMenu(anchor: HTMLElement, t: Target, asleep: boolean) {
+/** The open tab for a machine, if any. */
+const tabFor = (t: Target) => tabs.find((x) => x.target.host === t.host && x.target.port === t.port);
+
+function cardMenu(anchor: HTMLElement, t: Target, asleep: boolean, fromKeyboard = false) {
   document.querySelector(".menu")?.remove();
   const menu = el("div", "menu");
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", t.label);
+  // Escape or Tab gives focus back to where it was (the card, from the keyboard).
+  const back = fromKeyboard ? (document.activeElement as HTMLElement | null) : null;
+  const close = () => {
+    menu.remove();
+    back?.focus();
+  };
   const item = (label: string, fn: () => void) => {
     const b = el("button", "menu-item", label) as HTMLButtonElement;
     b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.tabIndex = -1;
     b.addEventListener("click", (e) => {
       e.stopPropagation();
       menu.remove();
@@ -262,13 +288,42 @@ function cardMenu(anchor: HTMLElement, t: Target, asleep: boolean) {
   };
   item("Connect", () => openLogin(t));
   if (!plat.mobile) item("Connect in a new window", () => openInNewWindow(t));
+  // Not while that machine is connected here (WI-004).
+  if (!tabFor(t)?.connected) item("Check connection", () => checkMachine(t));
   item(asleep ? "Wake" : "Wake (if it goes to sleep)", () => wakeMachine(t));
   item("Machine settings…", () => openMachine(t));
+  menu.addEventListener("keydown", (e) => {
+    const items = [...menu.querySelectorAll<HTMLButtonElement>(".menu-item")];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    const n = items.length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      const next = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n;
+      items[next]?.focus();
+    } else if (e.key === "Escape" || e.key === "Tab") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  });
   document.body.append(menu);
   const r = anchor.getBoundingClientRect();
   menu.style.top = `${Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
   menu.style.left = `${Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8))}px`;
+  if (fromKeyboard) menu.querySelector<HTMLButtonElement>(".menu-item")?.focus();
   setTimeout(() => document.addEventListener("click", () => menu.remove(), { once: true }));
+}
+
+/** "Check connection" from a machine's menu: the dialog, started at once (FR-2, FR-7). */
+function checkMachine(t: Target) {
+  const tab = tabFor(t);
+  const username = tab?.lastConnect?.username ?? prefs.get(t.host).username ?? "";
+  // While that machine's tab is trying to reconnect, its try finishes first (FR-7).
+  const tryInFlight = () => {
+    const r = tabFor(t)?.retry;
+    return r?.phase === "trying" ? r.tryPromise : undefined;
+  };
+  dg.openCheckDialog(t, username !== "", tryInFlight);
 }
 
 function makeCard(o: { name: string; sub: string; os?: string; online?: boolean; status?: string; ok?: boolean }) {
@@ -377,6 +432,7 @@ async function openLogin(t: Target) {
   $("login-remember-label").textContent = `Remember password in ${plat.secretStore}`;
   setQuality(p.quality ?? (plat.mobile ? "smooth" : "balanced"));
   showLoginError("");
+  clearLoginCheck();
   setLoginBusy(false);
   login.showModal();
   await fillSavedPassword(t);
@@ -411,6 +467,43 @@ function showLoginError(msg: string) {
   e.classList.toggle("hidden", !msg);
 }
 
+// ── Connection check (WI-004): one block in the login dialog, one on the session card.
+const checkCtx = (c: dg.Check, surface: dx.Ctx["surface"]): dx.Ctx => ({
+  machine: c.target.label,
+  host: c.target.host,
+  port: c.target.port,
+  mobile: plat.mobile,
+  surface,
+});
+const blockOpts = (surface: "login" | "overlay"): dg.BlockOpts => ({
+  surface,
+  ctx: (c) => checkCtx(c, surface),
+  onCopy: (c, from) => c.report && dg.openCopy(c.report.export, from),
+  onWake: (c) => wakeMachine(c.target),
+  // A phone without a wake relay can't wake another network: no link (UX-7).
+  canWake: (c) => canWakeFrom(c.target),
+  announce,
+});
+const canWakeFrom = (t: Target) => !plat.mobile || !!prefs.get(t.host).relay;
+const loginBlock = dg.mountBlock($("login-diag"), blockOpts("login"));
+let loginCheck: dg.Check | null = null;
+
+/** Cancels and clears the login dialog's check (Connect again, Cancel, Escape, close). */
+function clearLoginCheck() {
+  dg.cancelCheck(loginCheck, true);
+  loginCheck = null;
+  loginBlock.render(null);
+}
+
+/** A manual connect failed: check below Rust's message (FR-1). Focus stays where it is. */
+function startLoginCheck(t: Target, kind: string, usernameSet: boolean) {
+  clearLoginCheck();
+  const c = dg.newCheck(t, kind, usernameSet, () => loginCheck === c && loginBlock.render(c));
+  c.done = () => loginCheck === c && login.open && loginBlock.announce(c);
+  loginCheck = c;
+  dg.runCheck(c);
+}
+
 function setLoginBusy(busy: boolean) {
   const go = $<HTMLButtonElement>("login-go");
   go.disabled = busy;
@@ -425,6 +518,7 @@ $("login-form").addEventListener("submit", async (e) => {
   const password = $<HTMLInputElement>("login-pass").value;
   const remember = $<HTMLInputElement>("login-remember").checked;
   showLoginError("");
+  clearLoginCheck();
   setLoginBusy(true);
   try {
     await withTrust(t, (answer) => startSession(t, username, password, quality, undefined, answer));
@@ -444,6 +538,8 @@ $("login-form").addEventListener("submit", async (e) => {
     showLoginError(errText(err));
     setLoginBusy(false); // so the password field can take focus (Connect was disabled)
     $("login-pass").focus();
+    // Not after "Don't connect" (not a connect error) or a cancelled try.
+    if (isConnectError(err) && dx.autoCheck(err.kind) && login.open && pendingTarget === t) startLoginCheck(t, err.kind, username !== "");
     return;
   }
   setLoginBusy(false);
@@ -453,6 +549,7 @@ $("login-cancel").addEventListener("click", () => {
   login.close();
   if (windowTarget) appWindow.close();
 });
+login.addEventListener("close", clearLoginCheck);
 login.addEventListener("cancel", () => {
   if (windowTarget) setTimeout(() => !tabs.length && appWindow.close());
 });
@@ -508,6 +605,8 @@ type Tab = {
   connectedAt: number | null;
   /** Last immediate try on coming back online / to the foreground (5 s guard). */
   resumedAt: number | null;
+  /** The connection check for the last failure, kept per tab (WI-004); never touches `retry`. */
+  check: dg.Check | null;
 };
 /** One tab's automatic reconnect (WI-003). Rust decides what's retryable and enforces Q1. */
 type Retry = {
@@ -519,6 +618,8 @@ type Retry = {
   last: { kind: string; message: string };
   /** Keys are ignored until then (UX-4). */
   graceUntil: number;
+  /** The try in flight (trying), so a check can wait for it (WI-004 FR-7). */
+  tryPromise?: Promise<void>;
 };
 const tabs: Tab[] = [];
 /** The tab on show, or null while the machine list is shown. */
@@ -545,6 +646,7 @@ function newTab(t: Target): Tab {
     tries: 0,
     connectedAt: null,
     resumedAt: null,
+    check: null,
   };
 }
 
@@ -580,6 +682,7 @@ async function startSession(t: Target, username: string, password: string, q: Qu
   s.connected = true;
   s.closed = null;
   s.connectedAt = Date.now();
+  dropTabCheck(s);
   if (!automatic) s.tries = 0; // a person connected: the count starts again
   const wasRetrying = s.retry !== null;
   clearRetry(s);
@@ -680,6 +783,7 @@ async function closeTab(t: Tab) {
   if (t === active) releaseAllKeys();
   t.gone = true;
   clearRetry(t); // no further try starts; Rust cancels one in flight on disconnect
+  dropTabCheck(t);
   tabs.splice(i, 1);
   invoke("disconnect", { sid: t.sid });
   if (t !== active) {
@@ -804,10 +908,14 @@ function sessionClosed(t: Tab, buf: ArrayBuffer) {
   const reason = utf8.decode(bytes.subarray(3));
   t.connected = false;
   t.closed = reason;
+  const kind = KIND_NAMES[bytes[2]] ?? "other";
   if (retryable && t.lastConnect && rc.MAX_TRIES > 0) {
-    startRetry(t, { kind: KIND_NAMES[bytes[2]] ?? "other", message: reason });
+    startRetry(t, { kind, message: reason });
   } else {
     clearRetry(t);
+    // "Disconnected" (not retryable): check why, in the background (FR-1).
+    if (dx.autoCheck(kind)) startTabCheck(t, kind);
+    else dropTabCheck(t);
     renderTabs();
     if (t === active) renderOverlay(t, true);
   }
@@ -1325,6 +1433,9 @@ function setOverlay(c: Card, enter: boolean) {
   const now = $<HTMLButtonElement>("overlay-now");
   if (c.nowDisabled && document.activeElement === now) $("overlay-stop").focus();
   now.disabled = !!c.nowDisabled;
+  // A check belongs only to the end states; renderOverlay puts it back for those.
+  overlayBlock.render(null);
+  document.querySelector(".overlay-card")!.classList.remove("has-diag");
   // The phone's keyboard would cover the buttons.
   if (wasHidden) soft.hide();
   // Focus moves only on entering a state, only with no dialog or menu open.
@@ -1412,7 +1523,45 @@ function cardFor(t: Tab): Card {
 function renderOverlay(t: Tab, enter = false) {
   if (t !== active || t.connected) return;
   setOverlay(cardFor(t), enter);
+  renderCheck(t);
   syncCountdown();
+}
+
+const overlayBlock = dg.mountBlock($("overlay-diag"), blockOpts("overlay"));
+
+/** The card shows a check only when retrying has ended: gave up, failed, stopped or a drop. */
+function showsCheck(t: Tab) {
+  const p = t.retry?.phase;
+  return !t.connected && (!t.retry || p === "gaveUp" || p === "failed" || p === "stopped");
+}
+
+/** Updates the shown tab's check block in place (focus never moves to it). */
+function renderCheck(t: Tab) {
+  if (t !== active || $("overlay").classList.contains("hidden")) return;
+  const c = showsCheck(t) ? t.check : null;
+  overlayBlock.render(c);
+  document.querySelector(".overlay-card")!.classList.toggle("has-diag", !!c);
+}
+
+/**
+ * A check for this tab's failure. `run` false: only offer "Check connection" (after Stop, O-1).
+ * A tab in the background runs silently; its result is shown when it is switched to.
+ */
+function startTabCheck(t: Tab, kind: string | null, run = true) {
+  dg.cancelCheck(t.check, true);
+  const c = dg.newCheck(t.target, kind, !!t.lastConnect?.username, () => t.check === c && renderCheck(t));
+  c.done = () => {
+    if (t.check === c && t === active && !$("overlay").classList.contains("hidden") && showsCheck(t)) overlayBlock.announce(c);
+  };
+  t.check = c;
+  if (run) dg.runCheck(c);
+  else renderCheck(t);
+}
+
+/** Cancels and forgets a tab's check (a new try, Reconnect, connected, closed). */
+function dropTabCheck(t: Tab) {
+  dg.cancelCheck(t.check, true);
+  t.check = null;
 }
 
 /** One clock for the shown tab's countdown text; runs only while it is waiting. */
@@ -1447,6 +1596,14 @@ function setPhase(t: Tab, phase: rc.Phase) {
   const r = t.retry!;
   const before = r.phase;
   r.phase = phase;
+  if (phase === "gaveUp" || phase === "failed") {
+    if (dx.autoCheck(r.last.kind)) startTabCheck(t, r.last.kind);
+    else dropTabCheck(t);
+  } else if (phase === "stopped") {
+    startTabCheck(t, r.last.kind, false); // the person pressed Stop: offered, not run (O-1)
+  } else if (phase !== before) {
+    dropTabCheck(t);
+  }
   renderTabs();
   if (t === active) {
     // Waiting and trying are one state for focus; anything else is entered.
@@ -1468,6 +1625,7 @@ function setPhase(t: Tab, phase: rc.Phase) {
 function startRetry(t: Tab, last: { kind: string; message: string }) {
   clearRetry(t);
   t.tries = rc.triesAfterDrop(t.tries, t.connectedAt, Date.now());
+  dropTabCheck(t);
   t.retry = { phase: "stopped", dueAt: 0, timer: 0, last, graceUntil: Date.now() + rc.KEY_GRACE_MS };
   if (t === active) announce(`Connection to ${t.target.label} lost. Reconnecting.`);
   schedule(t);
@@ -1498,7 +1656,8 @@ async function tryNow(t: Tab) {
   setPhase(t, "trying");
   const { username, password, quality } = t.lastConnect;
   try {
-    await startSession(t.target, username, password, quality, t, {}, true);
+    r.tryPromise = startSession(t.target, username, password, quality, t, {}, true);
+    await r.tryPromise;
   } catch (err) {
     // Stopped, closed or replaced meanwhile: this try's result no longer matters.
     if (t.gone || t.retry !== r || (r.phase as rc.Phase) !== "trying") return;
@@ -1567,6 +1726,7 @@ $("overlay-retry").addEventListener("click", async () => {
   const tab = active;
   if (!tab?.lastConnect) return;
   clearRetry(tab);
+  dropTabCheck(tab);
   renderTabs();
   const { username, password, quality: q, login } = tab.lastConnect;
   setOverlay({ icon: "spin", title: "Reconnecting…", msg: tab.target.label, detail: null, buttons: [] }, false);
@@ -1576,6 +1736,8 @@ $("overlay-retry").addEventListener("click", async () => {
     if (active === tab && !tab.gone && !tab.connected) {
       setOverlay({ icon: "none", title: "Couldn't reconnect", msg: errText(err), detail: null, buttons: ["back", "retry"], focus: "retry" }, true);
     }
+    // Why (FR-1); not after "Don't connect" or a cancelled try.
+    if (!tab.gone && !tab.connected && !tab.retry && isConnectError(err) && dx.autoCheck(err.kind)) startTabCheck(tab, err.kind);
   }
 });
 
@@ -2368,5 +2530,15 @@ async function boot() {
     renderSaved();
   }
 }
+
+dg.initDiag({
+  os: () => plat.os,
+  mobile: () => plat.mobile,
+  toast,
+  announce,
+  setIcon: (e, os) => (e.innerHTML = iconFor(os ?? "macos")),
+  onWake: (t) => wakeMachine(t),
+  canWake: canWakeFrom,
+});
 
 boot();

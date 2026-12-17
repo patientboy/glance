@@ -41,6 +41,9 @@ jobs:
       # The automatic reconnect schedule (WI-003): plain Node, no dependency.
       - name: Reconnect schedule tests
         run: npm run test:reconnect
+      # The connection check wording and findings (WI-004): plain Node, no dependency.
+      - name: Connection check tests
+        run: npm run test:diagnose
       - name: Frontend build
         run: npm run build
 

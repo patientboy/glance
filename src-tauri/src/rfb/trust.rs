@@ -455,6 +455,17 @@ pub fn ack_for_test(endpoint: &str, login: Login) {
     store().lock().unwrap().acks.entry(endpoint.into()).or_default().insert(login, 0);
 }
 
+/// Everything the store holds for one endpoint, in memory: pin, offered identity, offered
+/// login, acknowledgements (tests that something leaves trust state alone).
+#[cfg(test)]
+pub type Snapshot = (Option<Pin>, Option<String>, Option<Login>, Option<HashMap<Login, u64>>);
+
+#[cfg(test)]
+pub fn snapshot_for_test(endpoint: &str) -> Snapshot {
+    let s = store().lock().unwrap();
+    (s.pins.get(endpoint).cloned(), s.offered.get(endpoint).cloned(), s.offered_login.get(endpoint).copied(), s.acks.get(endpoint).cloned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

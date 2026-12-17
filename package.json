@@ -11,7 +11,8 @@
     "test:pipeline": "node --test .claude/pipeline/pipeline.test.mjs",
     "check:style": "node scripts/check-style.mjs",
     "test:style": "node --test scripts/check-style.test.mjs",
-    "test:reconnect": "node --experimental-strip-types --test scripts/reconnect.test.mjs"
+    "test:reconnect": "node --experimental-strip-types --test scripts/reconnect.test.mjs",
+    "test:diagnose": "node --experimental-strip-types --test scripts/diagnose.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

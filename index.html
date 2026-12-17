@@ -410,6 +410,7 @@
           <span id="login-remember-label">Remember password</span>
         </label>
         <div id="login-error" class="error hidden" role="alert"></div>
+        <div id="login-diag" class="diag hidden"></div>
         <div class="dlg-actions">
           <button type="button" class="btn" id="login-cancel">Cancel</button>
           <button type="submit" class="btn primary" id="login-go">Connect</button>
@@ -464,6 +465,41 @@
       <div class="dlg-actions">
         <button type="button" class="btn primary" id="unverified-cancel">Don't connect</button>
         <button type="button" class="btn" id="unverified-ok">Connect anyway</button>
+      </div>
+    </dialog>
+
+    <!-- Connection check (WI-004): from a machine's menu -->
+    <dialog id="diag" aria-labelledby="diag-title">
+      <div class="dlg-head">
+        <div class="dlg-icon" id="diag-icon"></div>
+        <div>
+          <h3 id="diag-title">Check connection</h3>
+          <div id="diag-sub" class="muted mono"></div>
+        </div>
+      </div>
+      <div id="diag-block" class="diag"></div>
+      <div class="dlg-actions">
+        <button type="button" class="btn hidden" id="diag-copy-btn">Copy details</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="diag-again">Check again</button>
+        <button type="button" class="btn" id="diag-close">Close</button>
+      </div>
+    </dialog>
+
+    <!-- What "Copy details" copies, shown before it is copied -->
+    <dialog id="diag-copy" aria-labelledby="diag-copy-title" aria-describedby="diag-copy-hint">
+      <div class="dlg-head">
+        <div>
+          <h3 id="diag-copy-title">Copy details</h3>
+        </div>
+      </div>
+      <p class="hint" id="diag-copy-hint">Passwords are never included. Usernames, machine and tailnet names and addresses are replaced.</p>
+      <pre class="fp diag-copy-text" id="diag-copy-text" tabindex="0" aria-label="Details to copy"></pre>
+      <p class="hint err hidden" id="diag-copy-err"></p>
+      <div class="dlg-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="diag-copy-back">Back</button>
+        <button type="button" class="btn primary" id="diag-copy-go">Copy</button>
       </div>
     </dialog>
 
@@ -536,6 +572,7 @@
           <h3 id="overlay-title">Connecting…</h3>
           <p id="overlay-msg"></p>
           <p id="overlay-detail" class="muted hidden"></p>
+          <div id="overlay-diag" class="diag hidden"></div>
           <div class="overlay-actions" id="overlay-actions">
             <button type="button" class="btn" id="overlay-stop">Stop</button>
             <button type="button" class="btn" id="overlay-now">Reconnect now</button>

@@ -1,5 +1,6 @@
 #[cfg(desktop)]
 mod background;
+mod diag;
 mod host;
 mod mac_sharing;
 mod rfb;
@@ -22,6 +23,8 @@ struct AppState {
     tabs: Mutex<Tabs>,
     /// Last clipboard text exchanged, so we don't echo the remote clipboard back to it.
     clip_last: Arc<Mutex<String>>,
+    /// Connection checks in flight (WI-004), beside the tabs and never touching them.
+    diags: diag::Registry,
 }
 
 impl AppState {
@@ -473,6 +476,86 @@ mod tab_state_tests {
     }
 }
 
+#[cfg(test)]
+mod diagnose_tests {
+    use super::*;
+    use diag::fake::{Fake, Server};
+    use rfb::trust::Login;
+    use rfb::FailKind;
+
+    const EP: &str = "100.101.102.103:5900";
+
+    /// Everything WI-003 keeps per tab and per endpoint, comparable.
+    fn snapshot(t: &Tabs) -> Vec<String> {
+        let mut v: Vec<String> = t
+            .tabs
+            .iter()
+            .map(|(k, s)| {
+                let resume = s.resume.as_ref().map(|r| (r.endpoint.clone(), r.once_login));
+                format!("{k} gen={} cancel={} session={} resume={resume:?}", s.gen, s.cancel.is_some(), s.session.is_some())
+            })
+            .collect();
+        v.extend(t.sends.iter().map(|(k, n)| format!("sends {k}={n}")));
+        v.extend(t.in_flight.iter().map(|(k, n)| format!("in_flight {k}={n}")));
+        v.sort();
+        v
+    }
+
+    /// SEC-10 (FR-7): a check never touches the tabs' records, generations, send counts or tries
+    /// in flight, whatever the original failure says (tampered, loginFailed).
+    #[tokio::test]
+    async fn diagnose_leaves_tabs() {
+        let state = AppState::default();
+        {
+            let mut t = state.tabs.lock().unwrap();
+            let k = t.begin("main:1", EP, false).unwrap();
+            let s = rfb::Session::for_test(Some(Login::Ard), true, vec![]);
+            t.finish("main:1", k.gen, EP, false, true, Ok(s)).unwrap();
+            t.sends.insert(EP.into(), 3);
+            let _flying = t.begin("main:1", EP, true).unwrap(); // an automatic try in flight
+            assert_eq!(t.in_flight[EP], 1);
+        }
+        let before = snapshot(&state.tabs.lock().unwrap());
+        for prior in [Some(FailKind::Tampered), Some(FailKind::LoginFailed), Some(FailKind::Untrusted), None] {
+            for server in [Server::Says(diag::fake::hello_types(&[30, 2])), Server::Refuses(std::io::ErrorKind::ConnectionRefused)] {
+                let fake = Fake { server, ..Default::default() };
+                let ask = diag::Ask { run: 7, host: "100.101.102.103".into(), port: 5900, username_set: true, prior };
+                let meta = diag::Meta::now("0.3.0");
+                let r = diag::diagnose(&state.diags, "main", ask, &fake, diag::Limits::default(), &meta, &|_| {}).await;
+                assert!(r.is_ok());
+                assert_eq!(snapshot(&state.tabs.lock().unwrap()), before, "{prior:?}");
+            }
+        }
+    }
+
+    /// SEC-8: one window can't cancel another window's check.
+    #[tokio::test]
+    async fn diagnose_cancel_scoped_to_window() {
+        let state = std::sync::Arc::new(AppState::default());
+        let fake = std::sync::Arc::new(Fake { server: Server::Hangs, ..Default::default() });
+        let start = |window: &'static str| {
+            let (state, fake) = (state.clone(), fake.clone());
+            tokio::spawn(async move {
+                let ask = diag::Ask { run: 1, host: "100.101.102.103".into(), port: 5900, username_set: false, prior: None };
+                let meta = diag::Meta::now("0.3.0");
+                diag::diagnose(&state.diags, window, ask, &*fake, diag::Limits::default(), &meta, &|_| {}).await
+            })
+        };
+        let (a, b) = (start("w1"), start("w2"));
+        while state.diags.live() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        state.diags.cancel("w2", 1);
+        assert_eq!(b.await.unwrap().unwrap_err().code, "cancelled");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!a.is_finished(), "w1's run with the same id carries on");
+        assert_eq!(state.diags.live(), 1);
+        state.diags.end_window("w1");
+        assert_eq!(a.await.unwrap().unwrap_err().code, "cancelled");
+        assert_eq!(state.diags.live(), 0);
+    }
+}
+
 /// Saved passwords: Windows Credential Manager / Apple Keychain.
 #[cfg(any(windows, target_os = "macos", target_os = "ios"))]
 mod secrets {
@@ -690,6 +773,35 @@ async fn probe(host: String, port: u16) -> bool {
     )
 }
 
+/// The connection check (WI-004): nine stages for one host and port, sent through `on_stage` as
+/// they are decided. No credential can be passed in; Rust validates the host and port.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn diagnose(
+    state: State<'_, AppState>,
+    webview: Webview,
+    run: u32,
+    host: String,
+    port: u16,
+    username_set: bool,
+    prior: Option<rfb::FailKind>,
+    on_stage: Channel<diag::StageEvent>,
+) -> Result<diag::Report, diag::DiagError> {
+    let window = webview.window().label().to_string();
+    let meta = diag::Meta::now(&webview.app_handle().package_info().version.to_string());
+    let emit = move |e: diag::StageEvent| {
+        let _ = on_stage.send(e);
+    };
+    let ask = diag::Ask { run, host, port, username_set, prior };
+    diag::diagnose(&state.diags, &window, ask, &diag::RealEnv, diag::Limits::default(), &meta, &emit).await
+}
+
+/// Cancels this window's check `run` (unknown: nothing happens).
+#[tauri::command]
+fn diagnose_cancel(state: State<'_, AppState>, webview: Webview, run: u32) {
+    state.diags.cancel(webview.window().label(), run);
+}
+
 #[tauri::command]
 fn get_saved_password(host: String, username: String) -> Option<String> {
     secrets::get(&host, &username)
@@ -764,7 +876,11 @@ pub fn run() {
                 let _ = tauri::Emitter::emit(window, "hidden-to-tray", ());
             }
             // Closing a window ends its session.
-            tauri::WindowEvent::Destroyed => window.state::<AppState>().end_window(window.label()),
+            tauri::WindowEvent::Destroyed => {
+                let state = window.state::<AppState>();
+                state.end_window(window.label());
+                state.diags.end_window(window.label());
+            }
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
@@ -795,7 +911,9 @@ pub fn run() {
             get_saved_password,
             save_password,
             forget_password,
-            forget_server_identity
+            forget_server_identity,
+            diagnose,
+            diagnose_cancel
         ])
         .build(tauri::generate_context!())
         .expect("error while running Glance");

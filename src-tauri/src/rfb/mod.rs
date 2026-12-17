@@ -4,7 +4,8 @@ pub(crate) mod auth;
 pub(crate) mod batch;
 pub(crate) mod decode;
 pub(crate) mod io;
-mod secure;
+pub(crate) mod probe;
+pub(crate) mod secure;
 pub mod trust;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -93,7 +94,7 @@ impl std::fmt::Debug for ConnectOptions {
 
 /// Why a connection or session ended. Set where the failure happens, never read from text a
 /// server sent; Rust alone decides what is `retryable`. The number is the byte in `CLOSED`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FailKind {
     /// Anything not classified: not retried.
@@ -511,20 +512,51 @@ pub async fn start_on_with(
     Ok(Session { tx, tasks, stats, once })
 }
 
+/// A server's hello and the version Glance answers it with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Version {
+    /// What the server said (digits that don't parse read as 0).
+    pub major: u32,
+    pub minor: u32,
+    /// The minor version Glance speaks: 3, 7 or 8.
+    pub speak: u32,
+    /// The 12 bytes Glance sends back: `RFB 003.00x\n`.
+    pub reply: [u8; 12],
+}
+
+/// The version to answer a 12-byte hello with, or `None` when it doesn't start with `RFB `.
+/// Used by the login handshake and the connection check (`probe.rs`), so both answer alike.
+pub(crate) fn client_version(hello: &[u8; 12]) -> Option<Version> {
+    if &hello[..4] != b"RFB " {
+        return None;
+    }
+    let num = |s: &[u8]| std::str::from_utf8(s).ok().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let (major, minor) = (num(&hello[4..7]), num(&hello[8..11]));
+    // Apple advertises 3.889; we speak plain 3.8, which it accepts.
+    let speak = if major > 3 || minor >= 8 { 8 } else if minor == 7 { 7 } else { 3 };
+    let mut reply = *b"RFB 003.000\n";
+    reply[10] = b'0' + speak as u8;
+    Some(Version { major, minor, speak, reply })
+}
+
+/// Whether a hello is exactly `RFB ddd.ddd\n` (the connection check writes nothing otherwise).
+pub(crate) fn is_strict_hello(hello: &[u8; 12]) -> bool {
+    let digits = |r: std::ops::Range<usize>| hello[r].iter().all(u8::is_ascii_digit);
+    &hello[..4] == b"RFB " && digits(4..7) && hello[7] == b'.' && digits(8..11) && hello[11] == b'\n'
+}
+
 type Handshake = (Rd<BoxR>, BoxW, Vec<AbortHandle>, Option<trust::Login>);
 
 /// Version + security handshake. Encrypted logins replace the streams, so they're returned,
 /// with the login a one-time "Connect anyway" was used for.
 async fn handshake(mut rd: Rd<BoxR>, mut w: BoxW, opts: &ConnectOptions, phase: &Arc<Phase>) -> Result<Handshake> {
-    let ver = rd.bytes(12).await.context("The server closed the connection before saying hello")?;
-    if &ver[..4] != b"RFB " {
+    let mut ver = [0u8; 12];
+    rd.fill(&mut ver).await.context("The server closed the connection before saying hello")?;
+    let Some(version) = client_version(&ver) else {
         return Err(fail(FailKind::Protocol, "That port isn't a VNC server"));
-    }
-    let num = |s: &[u8]| std::str::from_utf8(s).ok().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-    let (major, minor) = (num(&ver[4..7]), num(&ver[8..11]));
-    // Apple advertises 3.889; we speak plain 3.8, which it accepts.
-    let minor = if major > 3 || minor >= 8 { 8 } else if minor == 7 { 7 } else { 3 };
-    w.write_all(format!("RFB 003.{minor:03}\n").as_bytes()).await?;
+    };
+    let minor = version.speak;
+    w.write_all(&version.reply).await?;
 
     let endpoint = trust::endpoint(&opts.host, opts.port);
     // A server that proved its identity before must keep doing so: otherwise anything at its
