@@ -484,7 +484,7 @@
       "id": "WI-005",
       "title": "Machines workspace",
       "track": "standard",
-      "stage": "design",
+      "stage": "implement",
       "folder": "WI-005-machines-workspace",
       "opened": "2026-12-17T18:34:15",
       "manifest": {
@@ -571,6 +571,21 @@
           "at": "2026-12-17T18:36:46",
           "from": "requirements",
           "to": "design"
+        },
+        {
+          "at": "2026-12-17T18:56:28",
+          "from": "design",
+          "to": "security"
+        },
+        {
+          "at": "2026-12-17T19:00:14",
+          "from": "security",
+          "to": "ux"
+        },
+        {
+          "at": "2026-12-17T19:00:15",
+          "from": "ux",
+          "to": "implement"
         }
       ]
     }
