@@ -1,6 +1,6 @@
 # WI-004 Code review: Connection diagnostics
 
-Review gate: FAIL
+First review (e89cfcb): FAIL. The current gate is in "Recheck (2026-12-16)" at the end.
 
 ## What I reviewed
 
@@ -124,3 +124,32 @@ dialog closes, focus goes back to a removed element (the body) instead of the ca
 | NFR-4 | Yes | `Ask::validated`; `input_validated` |
 | NFR-5 | Yes | no print macros or `console.*` in new files |
 | SEC-8 | **No** (R-1) | slot released after the lookup |
+
+## Recheck (2026-12-16)
+
+Review gate: PASS
+
+Commit `79f239b` (`git diff e89cfcb 79f239b`): `diag.rs`, `diagui.ts`, `main.ts`, plus docs.
+Commands run on Windows: `cargo test --lib` gave 110 passed, 0 failed (3 new tests);
+`npm run test:diagnose` gave 15 pass, 0 fail; `npm run typecheck` passed.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| R-1 | Fixed | `gather` hands the resolver `slot.clone()` and keeps its own (`diag.rs:1101`). The registry `Entry` holds a clone until `finish`, `cancel`, `end_window` or replacement. Every exit drops it: success and cancel go through `select!` then `finish`; validation errors return before `begin`; a refused `begin` takes no place. `runs_capped_through_connect_and_probe` really does hold runs past the lookup: the fake records each `connect` before it hangs (`:1571`), the test waits until all 4 connects and 4 lookups are done, then asserts that a 5th is `busy`. |
+| R-2 | Fixed | `begin` checks capacity first; a replacement takes over the old entry's `Slot`; a refused run cancels nothing. Test: `replacing_at_the_cap_is_not_busy`. |
+| R-3 | Fixed, but see R-9 | `startTabCheck` adopts a live dialog check for the same target, and `checkMachine` adopts into a tab that is showing a check. In the FR-7 flow, gaveUp/failed now leads to one `diagnose` instead of two runs replacing each other. |
+| R-4 | Fixed | An earlier `protocol` marks S6 only when this run finds nothing wrong at S6/S7 (`s7_fails_here`). Test: `protocol_and_rfb33_types`. |
+| R-5 | Fixed | `relayed` requires `Active: true`; an idle peer, or one with no `Active` field, reads `unknown`. Tests cover both cases. |
+| R-6 | Fixed | For 3.3, S7 passes only types 1 and 2. |
+| R-7 | Fixed | Opening the dialog cancels the old check itself, and the `close` listener returns early when `dlg.open`. |
+| R-8 | Fixed | The card gets focus before `showModal`, so the dialog returns focus to the card when it closes. |
+| `#overlay .overlay-card` | Correct | `index.html:290` (`#updating`) is the first `.overlay-card`, so the old selector put `no-detail` / `has-diag` on the update card. The new selector targets the session card at `:567`. The WI-003 `no-detail` spacing (`style.css:744`) now applies to the reconnect card as originally intended. That is a visible change for WI-003 states with no detail line. It is correct, but it hasn't been checked on screen beyond the implementer's preview. |
+
+### R-9 An adopted check can outlive its tab and dialog (should fix)
+Where: `src/main.ts` `dropTabCheck` (`if (!t.check?.shared) ...`) and `src/diagui.ts` `close` listener (`if (!dialogCheck?.shared) ...`).
+What happens: once a check is `shared`, neither owner cancels it.
+Scenario: a tab shows its "Couldn't reconnect" card, and the person opens "Check connection" for that machine. The dialog's check is adopted. The person closes the dialog while the check runs (not cancelled, because it is shared), then closes the tab, or presses Reconnect. `dropTabCheck` lets go without cancelling, so the Rust run keeps its socket and its place for up to 20 s, results go nowhere, and with Reconnect it overlaps a real connection attempt. FR-8 ("closing the dialog or tab stops it") is not met on this path. The damage is bounded by the 20 s limit, and the run still counts toward the cap, so this is not blocking.
+Fix: count owners. Cancel when the last owner lets go: the dialog closing after the tab dropped it, or the tab dropping it after the dialog closed.
+
+### R-10 An adopted check loses the tab's earlier failure and its announcement (nit)
+The dialog's check is created with `prior: null`, so after `gaveUp` / `failed` the tab card shows no "When you connected" marks (FR-4) for the original kind. `adoptCheck` also sets no `done`, so the card never announces the result through `#toast-live`.

@@ -253,4 +253,52 @@ choice, nothing credential-derived; `diagnose` takes no credential. WI-003 recor
 Not touched, confirmed: no capability change, no new dependency, no `share.rs`/`wake.rs` change
 (F-9 residual stays as recorded), CSP still `null` (B4 open risk, unchanged).
 
-Code gate: PASS
+Verdict on `e89cfcb` (superseded by the recheck below): pass, wrongly; see the recheck.
+
+## Code recheck (2026-12-16)
+
+Commit `79f239b` (`git diff e89cfcb 79f239b`). `cargo test --lib`: 110 passed, 0 failed (incl.
+`runs_capped_through_connect_and_probe`, `replacing_at_the_cap_is_not_busy`,
+`runs_capped_including_resolvers`). `npm run test:diagnose`: 15 passed.
+
+**Earlier miss.** The code review above marked SEC-8 met on `e89cfcb`. It was not: `gather`
+moved the run's only `Slot` into `env.lookup`, so the place was released when the resolver
+returned and any number of checks could then sit in connect and probe. I checked that the
+resolver held the slot but not that the run kept it. The code reviewer found it (R-1).
+
+### SEC-8 now
+
+- **Fixed for distinct runs.** `begin` gives the slot to the `Entry` and the `Ticket`
+  (`diag.rs:1349-1368`); `gather` gives the resolver a clone (`:1101`). The permit is released
+  once, when the last `Arc` drops: the entry (finish, cancel, `end_window`, replacement), the
+  run future (done, `whole` timeout, cancel `select!`) and the resolver thread. No run starts
+  without a place. A refused start now cancels nothing (C-3 fixed). The tests prove it.
+- **New gap (Low; SEC-8 not met).** A replacement takes over the old entry's `Arc`
+  (`:1357-1360`), but the old run's resolver thread still holds a clone of that same `Arc`.
+  Attack: script in the page calls `diagnose` again and again for one slow-resolving name in
+  one window, with a new run id each time. Each call cancels the previous run and starts a new
+  lookup thread on the same place. Blocked resolver threads are then limited only by tokio's
+  blocking pool, which `connect` also uses for its lookups. That is F-7, back through
+  replacement. No test covers it: `runs_capped_including_resolvers` uses distinct endpoints.
+  **Fix:** reuse an old place only when that run has no resolver still running. For example,
+  the resolver holds a token, and `begin` checks it under the lock. Otherwise take a free
+  permit, or return `busy` without cancelling anything. **Test:**
+  `diag.rs :: replacing_during_slow_lookup_is_capped`. With `Lookup::Blocks`, replace one
+  endpoint's run 6 times. Assert that at most `MAX_RUNS` resolvers are blocked at once (a
+  counter in the fake), that a later start is `busy`, and that places come back when the gate
+  opens.
+
+### C-1, C-4, rest of the diff
+
+- **C-1 fixed.** The listed Cf characters were added to `invisible` (`:908-909`), plus U+110CD
+  and U+1BCA0-1BCA3.
+- **C-4 fixed.** B1 now says the text is "shown on screen as text and never in the export".
+- **Rest of the diff.** The `Active` gate on `relayed`, the R-4 and R-6 changes to S6 and S7,
+  and the dialog/card changes in `diagui.ts` and `main.ts` add no HTML sink, no logging and no
+  new data to events or the export. S8 is untouched. SEC-1 to SEC-7, SEC-9 and SEC-10 still
+  hold.
+
+To pass: fix the replacement gap above and add `replacing_during_slow_lookup_is_capped`; nothing
+else.
+
+Code gate: FAIL

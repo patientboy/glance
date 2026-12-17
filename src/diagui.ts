@@ -26,14 +26,23 @@ export type Check = {
   done?: () => void;
   /** Others showing this same check (a tab that adopted the dialog's check, R-3). */
   watchers: (() => void)[];
-  /** Adopted by a tab: closing the dialog doesn't cancel it. */
+  /** Adopted by a tab: shown by the dialog and the tab at once. */
   shared?: boolean;
+  /** How many surfaces still show it; the last to let go cancels it (R-9). */
+  holders: number;
 };
 
 let nextRun = 1;
 
 export function newCheck(target: Target, prior: string | null, usernameSet: boolean, changed: () => void): Check {
-  return { target, prior: dx.priorFor(prior), usernameSet, run: 0, state: "offer", stages: [], report: null, changed, watchers: [] };
+  return { target, prior: dx.priorFor(prior), usernameSet, run: 0, state: "offer", stages: [], report: null, changed, watchers: [], holders: 1 };
+}
+
+/** A surface stops showing `c`: the last one cancels it (closing the dialog or the tab stops it, FR-8). */
+export function releaseCheck(c: Check | null | undefined) {
+  if (!c) return;
+  c.holders -= 1;
+  if (c.holders <= 0) cancelCheck(c, true);
 }
 
 /** Tells the owner and anyone else showing this check. */
@@ -422,7 +431,7 @@ export function initDiag(env: DialogEnv) {
   // A close event that arrives after the dialog was opened again belongs to nothing (R-7).
   dlg.addEventListener("close", () => {
     if (dlg.open) return;
-    if (!dialogCheck?.shared) cancelCheck(dialogCheck, true);
+    releaseCheck(dialogCheck);
     dialogCheck = null;
   });
 }
@@ -446,10 +455,16 @@ export function liveDialogCheck(t: Target): Check | null {
  * Opens the dialog for `t` and starts at once (or after the try in flight, FR-7). `returnTo`
  * gets focus back when the dialog closes (the machine's card, UX-4). Returns the check.
  */
-export function openCheckDialog(t: Target, usernameSet: boolean, waitFor: () => Promise<unknown> | undefined, returnTo?: HTMLElement | null): Check {
+export function openCheckDialog(
+  t: Target,
+  usernameSet: boolean,
+  waitFor: () => Promise<unknown> | undefined,
+  returnTo?: HTMLElement | null,
+  prior: string | null = null,
+): Check {
   const dlg = $("diag") as HTMLDialogElement;
   if (dlg.open) {
-    if (!dialogCheck?.shared) cancelCheck(dialogCheck, true);
+    releaseCheck(dialogCheck);
     dialogCheck = null;
     dlg.close();
   }
@@ -458,7 +473,7 @@ export function openCheckDialog(t: Target, usernameSet: boolean, waitFor: () => 
   $("diag-title").textContent = `Check connection to ${t.label}`;
   $("diag-sub").textContent = t.port === 5900 ? t.host : `${t.host}:${t.port}`;
   dialogEnv?.setIcon($("diag-icon"), t.os);
-  const c = newCheck(t, null, usernameSet, () => dialogCheck === c && syncDialog());
+  const c = newCheck(t, prior, usernameSet, () => dialogCheck === c && syncDialog());
   c.waitFor = waitFor;
   c.done = () => dlg.open && dialogCheck === c && dialogBlock?.announce(c);
   dialogCheck = c;

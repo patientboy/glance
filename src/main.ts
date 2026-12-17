@@ -327,8 +327,11 @@ function checkMachine(t: Target, card?: HTMLElement | null) {
     const r = tabFor(t)?.retry;
     return r?.phase === "trying" ? r.tryPromise : undefined;
   };
-  const c = dg.openCheckDialog(t, username !== "", tryInFlight, card);
-  if (tab && !tab.gone && !tab.connected && (dg.isLive(tab.check) || showsCheck(tab))) adoptCheck(tab, c);
+  // A tab showing this machine's failure shows the dialog's check too, with its earlier kind (R-10).
+  const adopt = !!tab && !tab.gone && !tab.connected && (dg.isLive(tab.check) || showsCheck(tab));
+  const prior = adopt ? (tab!.check?.prior ?? tab!.retry?.last.kind ?? null) : null;
+  const c = dg.openCheckDialog(t, username !== "", tryInFlight, card, prior);
+  if (adopt) adoptCheck(tab!, c, prior);
 }
 
 function makeCard(o: { name: string; sub: string; os?: string; online?: boolean; status?: string; ok?: boolean }) {
@@ -1555,7 +1558,7 @@ function renderCheck(t: Tab) {
 function startTabCheck(t: Tab, kind: string | null, run = true) {
   // The person's own check of this machine is running (FR-7): the tab shows that one (R-3).
   const mine = run ? dg.liveDialogCheck(t.target) : null;
-  if (mine) return adoptCheck(t, mine);
+  if (mine) return adoptCheck(t, mine, kind);
   dropTabCheck(t);
   const c = dg.newCheck(t.target, kind, !!t.lastConnect?.username, () => t.check === c && renderCheck(t));
   c.done = () => {
@@ -1568,17 +1571,28 @@ function startTabCheck(t: Tab, kind: string | null, run = true) {
 
 /** Cancels and forgets a tab's check (a new try, Reconnect, connected, closed). */
 function dropTabCheck(t: Tab) {
-  // A check taken over from the dialog is the dialog's: only let go of it.
-  if (!t.check?.shared) dg.cancelCheck(t.check, true);
+  // A check shared with the dialog is cancelled only when the dialog has let go too (R-9).
+  if (t.check?.shared) dg.releaseCheck(t.check);
+  else dg.cancelCheck(t.check, true);
   t.check = null;
 }
 
 /** The tab shows the dialog's check (one check per machine); it stays when the dialog closes. */
-function adoptCheck(t: Tab, c: dg.Check) {
+function adoptCheck(t: Tab, c: dg.Check, kind: string | null) {
   if (t.check === c) return;
   dropTabCheck(t);
   c.shared = true;
+  c.holders += 1;
+  // Still waiting for the try (FR-7): the run hasn't started, so it can carry the tab's kind (R-10).
+  if (c.state === "waiting" && !c.prior) c.prior = dx.priorFor(kind);
   c.watchers.push(() => t.check === c && renderCheck(t));
+  // Said once: by the dialog while it is open, else by the tab's card (UX-5).
+  const dialogDone = c.done;
+  c.done = () => {
+    dialogDone?.();
+    const dialogOpen = $<HTMLDialogElement>("diag").open;
+    if (!dialogOpen && t.check === c && t === active && !$("overlay").classList.contains("hidden") && showsCheck(t)) overlayBlock.announce(c);
+  };
   t.check = c;
   renderCheck(t);
 }

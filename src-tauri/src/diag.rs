@@ -327,6 +327,26 @@ pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// outlive a cancelled run (F-7).
 pub type Slot = Arc<OwnedSemaphorePermit>;
 
+/// A run's place and its "resolver still running" token. The registry keeps a clone of the token;
+/// the run hands its own to the resolver, so a count above one means a lookup is (or may soon be)
+/// running on this place.
+pub struct Place {
+    pub slot: Slot,
+    pub resolving: Arc<()>,
+}
+
+impl Place {
+    pub fn new(slot: Slot) -> Self {
+        Self { slot, resolving: Arc::new(()) }
+    }
+}
+
+/// What a resolver thread holds until the OS returns: the run's place and its token.
+pub struct Hold {
+    _slot: Slot,
+    _resolving: Arc<()>,
+}
+
 pub struct Conn {
     pub r: BoxR,
     pub w: BoxW,
@@ -337,7 +357,7 @@ pub struct Conn {
 pub trait DiagEnv: Send + Sync {
     fn mobile(&self) -> bool;
     fn status(&self, limit: Duration) -> BoxFut<'_, CliOutcome>;
-    fn lookup(&self, host: String, port: u16, slot: Slot) -> BoxFut<'_, io::Result<Vec<SocketAddr>>>;
+    fn lookup(&self, host: String, port: u16, hold: Hold) -> BoxFut<'_, io::Result<Vec<SocketAddr>>>;
     fn connect(&self, addr: SocketAddr) -> BoxFut<'_, io::Result<Conn>>;
 }
 
@@ -351,11 +371,11 @@ impl DiagEnv for RealEnv {
     fn status(&self, limit: Duration) -> BoxFut<'_, CliOutcome> {
         Box::pin(crate::tailscale::status_full(limit))
     }
-    fn lookup(&self, host: String, port: u16, slot: Slot) -> BoxFut<'_, io::Result<Vec<SocketAddr>>> {
+    fn lookup(&self, host: String, port: u16, hold: Hold) -> BoxFut<'_, io::Result<Vec<SocketAddr>>> {
         Box::pin(async move {
             // Our own blocking thread, holding the run's place until the OS resolver returns.
             let job = tokio::task::spawn_blocking(move || {
-                let _slot = slot;
+                let _hold = hold;
                 std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port)).map(|a| a.collect::<Vec<_>>())
             });
             job.await.map_err(|_| io::Error::other("lookup"))?
@@ -1085,7 +1105,8 @@ impl Runner<'_> {
     }
 }
 
-async fn gather(r: &mut Runner<'_>, ask: &Ask, env: &dyn DiagEnv, limits: Limits, slot: Slot) {
+async fn gather(r: &mut Runner<'_>, ask: &Ask, env: &dyn DiagEnv, limits: Limits, place: Place) {
+    let Place { slot, resolving } = place;
     r.running(1..=5);
     let mobile = env.mobile();
     let cli = async {
@@ -1098,7 +1119,7 @@ async fn gather(r: &mut Runner<'_>, ask: &Ask, env: &dyn DiagEnv, limits: Limits
     let lookup = async {
         // The resolver gets a clone: the run keeps its place until it ends (R-1), and the
         // resolver thread keeps it until the OS returns, even after a cancel (F-7).
-        match tokio::time::timeout(limits.lookup, env.lookup(ask.host.clone(), ask.port, slot.clone())).await {
+        match tokio::time::timeout(limits.lookup, env.lookup(ask.host.clone(), ask.port, Hold { _slot: slot.clone(), _resolving: resolving })).await {
             Ok(Ok(v)) => v,
             _ => Vec::new(),
         }
@@ -1171,7 +1192,7 @@ async fn gather(r: &mut Runner<'_>, ask: &Ask, env: &dyn DiagEnv, limits: Limits
 }
 
 /// One run: every stage is sent through `emit` as it is decided; the report comes at the end.
-pub async fn run(ask: &Ask, env: &dyn DiagEnv, limits: Limits, meta: &Meta, slot: Slot, emit: &(dyn Fn(StageEvent) + Send + Sync)) -> Report {
+pub async fn run(ask: &Ask, env: &dyn DiagEnv, limits: Limits, meta: &Meta, place: Place, emit: &(dyn Fn(StageEvent) + Send + Sync)) -> Report {
     let name = if ask.host.parse::<IpAddr>().is_ok() { NameKind::Address } else { NameKind::Other };
     let mut r = Runner {
         ev: Evidence { port: ask.port, prior: ask.prior, ..Default::default() },
@@ -1180,7 +1201,7 @@ pub async fn run(ask: &Ask, env: &dyn DiagEnv, limits: Limits, meta: &Meta, slot
         sent: Default::default(),
         emit,
     };
-    let _ = tokio::time::timeout(limits.whole, gather(&mut r, ask, env, limits, slot)).await;
+    let _ = tokio::time::timeout(limits.whole, gather(&mut r, ask, env, limits, place)).await;
     r.ev.over = true;
     r.publish();
     let stages: Vec<StageEvent> = r.sent.into_iter().flatten().collect();
@@ -1321,8 +1342,10 @@ struct Entry {
     /// Dropping it cancels the run.
     _cancel: oneshot::Sender<()>,
     /// The run's place, shared with the run (and its resolver), so a run replacing this one can
-    /// take it over instead of needing a free one (R-2).
+    /// take it over instead of needing a free one (R-2), once no resolver is running on it.
     slot: Slot,
+    /// More than one holder: the run hasn't finished its lookup (its resolver may be blocked).
+    resolving: Arc<()>,
 }
 
 /// The live checks, keyed by "window label:run id", beside (never inside) the tabs' records.
@@ -1341,7 +1364,7 @@ pub struct Ticket {
     key: String,
     id: u64,
     cancel: oneshot::Receiver<()>,
-    slot: Slot,
+    place: Place,
 }
 
 impl Registry {
@@ -1354,18 +1377,22 @@ impl Registry {
         let mut g = self.runs.lock().unwrap();
         let old: Vec<String> = g.0.iter().filter(|(k, e)| **k == key || (k.starts_with(&prefix) && e.endpoint == endpoint)).map(|(k, _)| k.clone()).collect();
         // Capacity first: a replaced run's place, else a free one. Nothing is cancelled before this.
-        let slot = match old.first().and_then(|k| g.0.get(k)) {
+        // A place is reused only once its run's lookup is over: a resolver blocked on a slow name
+        // keeps its place, so repeated checks can't pile up resolver threads (F-7).
+        let reusable = old.iter().filter_map(|k| g.0.get(k)).find(|e| Arc::strong_count(&e.resolving) == 1);
+        let slot = match reusable {
             Some(e) => e.slot.clone(),
             None => Arc::new(self.slots.clone().try_acquire_owned().map_err(|_| DiagError::busy())?),
         };
+        let place = Place::new(slot.clone());
         let dropped: Vec<Entry> = old.iter().filter_map(|k| g.0.remove(k)).collect();
         g.1 += 1;
         let id = g.1;
         let (tx, rx) = oneshot::channel();
-        g.0.insert(key.clone(), Entry { id, endpoint: endpoint.to_string(), _cancel: tx, slot: slot.clone() });
+        g.0.insert(key.clone(), Entry { id, endpoint: endpoint.to_string(), _cancel: tx, slot, resolving: place.resolving.clone() });
         drop(g);
         drop(dropped);
-        Ok(Ticket { key, id, cancel: rx, slot })
+        Ok(Ticket { key, id, cancel: rx, place })
     }
     fn finish(&self, key: &str, id: u64) {
         let mut g = self.runs.lock().unwrap();
@@ -1407,9 +1434,9 @@ pub async fn diagnose(
 ) -> Result<Report, DiagError> {
     let ask = ask.validated()?;
     let ticket = reg.begin(window, ask.run, &trust::endpoint(&ask.host, ask.port))?;
-    let Ticket { key, id, cancel, slot } = ticket;
+    let Ticket { key, id, cancel, place } = ticket;
     let result = tokio::select! {
-        r = run(&ask, env, limits, meta, slot, emit) => Ok(r),
+        r = run(&ask, env, limits, meta, place, emit) => Ok(r),
         // Cancel, a newer run for the endpoint, the window closing: the socket and the CLI go.
         _ = cancel => Err(DiagError::cancelled()),
     };
@@ -1459,6 +1486,9 @@ pub mod fake {
         pub received: Arc<Mutex<Vec<u8>>>,
         pub closed: Arc<AtomicBool>,
         pub connected: Arc<tokio::sync::Notify>,
+        /// Resolver threads blocked right now, and the most at once.
+        pub blocked: Arc<AtomicUsize>,
+        pub most_blocked: Arc<AtomicUsize>,
     }
 
     pub const TARGET: &str = "100.101.102.103:5900";
@@ -1477,6 +1507,8 @@ pub mod fake {
                 received: Arc::default(),
                 closed: Arc::default(),
                 connected: Arc::default(),
+                blocked: Arc::default(),
+                most_blocked: Arc::default(),
             }
         }
     }
@@ -1544,22 +1576,29 @@ pub mod fake {
                 }
             })
         }
-        fn lookup(&self, _host: String, _port: u16, slot: Slot) -> BoxFut<'_, io::Result<Vec<SocketAddr>>> {
+        fn lookup(&self, _host: String, _port: u16, hold: Hold) -> BoxFut<'_, io::Result<Vec<SocketAddr>>> {
             self.lookups.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move {
                 match &self.lookup {
-                    Lookup::Addrs(a) => Ok(a.clone()),
+                    Lookup::Addrs(a) => {
+                        drop(hold);
+                        Ok(a.clone())
+                    }
                     Lookup::Fails => Err(io::Error::from(io::ErrorKind::NotFound)),
                     Lookup::Hangs => std::future::pending().await,
                     Lookup::Blocks(gate) => {
                         let gate = gate.clone();
+                        let (now, most) = (self.blocked.clone(), self.most_blocked.clone());
                         let job = tokio::task::spawn_blocking(move || {
-                            let _slot = slot;
+                            let _hold = hold;
+                            let n = now.fetch_add(1, Ordering::SeqCst) + 1;
+                            most.fetch_max(n, Ordering::SeqCst);
                             let (m, cv) = &*gate;
                             let mut open = m.lock().unwrap();
                             while !*open {
                                 open = cv.wait(open).unwrap();
                             }
+                            now.fetch_sub(1, Ordering::SeqCst);
                         });
                         let _ = job.await;
                         Ok(vec![TARGET.parse().unwrap()])
@@ -1624,8 +1663,8 @@ mod tests {
         Ask { run: 1, host: host.into(), port: 5900, username_set: true, prior }
     }
 
-    fn slot() -> Slot {
-        Arc::new(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap())
+    fn slot() -> Place {
+        Place::new(Arc::new(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()))
     }
 
     /// Runs a check with a fake, collecting every event sent.
@@ -2420,7 +2459,13 @@ mod tests {
     #[test]
     fn replacing_at_the_cap_is_not_busy() {
         let reg = Registry::default();
-        let held: Vec<Ticket> = (1..=MAX_RUNS as u32).map(|i| reg.begin("main", i, &format!("m{i}:5900")).unwrap()).collect();
+        // Runs whose lookups are over: their tokens are gone, only the places are held.
+        let held: Vec<(oneshot::Receiver<()>, Slot)> = (1..=MAX_RUNS as u32)
+            .map(|i| {
+                let t = reg.begin("main", i, &format!("m{i}:5900")).unwrap();
+                (t.cancel, t.place.slot)
+            })
+            .collect();
         assert_eq!(reg.begin("main", 50, "other:5900").map(|_| ()), Err(DiagError { code: "busy" }));
         assert_eq!(reg.live(), MAX_RUNS, "nothing cancelled by a refused run");
         let newer = reg.begin("main", 51, "m1:5900");
@@ -2428,5 +2473,70 @@ mod tests {
         assert_eq!(reg.live(), MAX_RUNS);
         assert_eq!(reg.begin("main", 52, "other:5900").map(|_| ()), Err(DiagError { code: "busy" }), "still four places");
         drop(held);
+    }
+
+    /// F-7 through replacement: checking one slow name again and again (new run ids, one window)
+    /// can't pile up resolver threads. A place still held by a blocked resolver isn't reused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn replacing_during_slow_lookup_is_capped() {
+        let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        // A failing assertion opens the gate too, so blocked resolver threads can't hang the test.
+        struct OpenOnDrop(Arc<(Mutex<bool>, std::sync::Condvar)>);
+        impl Drop for OpenOnDrop {
+            fn drop(&mut self) {
+                *self.0 .0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                self.0 .1.notify_all();
+            }
+        }
+        let _open = OpenOnDrop(gate.clone());
+        let reg = Arc::new(Registry::default());
+        let fake = Arc::new(Fake { lookup: Lookup::Blocks(gate.clone()), ..Default::default() });
+        let limits = Limits { lookup: Duration::from_secs(30), whole: Duration::from_secs(60), ..Limits::default() };
+        let mut results = Vec::new();
+        for run in 1..=6u32 {
+            let (reg2, fake2) = (reg.clone(), fake.clone());
+            let task = tokio::spawn(async move {
+                let a = Ask { run, host: "slow-name".into(), port: 5900, username_set: false, prior: None };
+                diagnose(&reg2, "main", a, &*fake2, limits, &meta(), &|_| {}).await
+            });
+            // Let this run reach its (blocked) lookup, or be refused.
+            for _ in 0..200 {
+                if task.is_finished() || fake.lookups.load(Ordering::SeqCst) >= run as usize {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            results.push(task);
+        }
+        assert!(fake.most_blocked.load(Ordering::SeqCst) <= MAX_RUNS, "{}", fake.most_blocked.load(Ordering::SeqCst));
+        assert_eq!(fake.lookups.load(Ordering::SeqCst), MAX_RUNS, "the 5th and 6th never started a lookup");
+        assert_eq!(reg.begin("main", 7, "slow-name:5900").map(|_| ()), Err(DiagError { code: "busy" }));
+        assert_eq!(reg.live(), 1, "the refused starts cancelled nothing: the 4th run is still live");
+        let mut codes = Vec::new();
+        reg.cancel("main", 4);
+        for t in results {
+            codes.push(t.await.unwrap().map(|_| ()).unwrap_err().code);
+        }
+        assert_eq!(codes, ["cancelled", "cancelled", "cancelled", "cancelled", "busy", "busy"]);
+        // The resolvers return: their places come back.
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        let mut ok = false;
+        for _ in 0..200 {
+            if reg.begin("main", 8, "slow-name:5900").is_ok() {
+                ok = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(ok, "a place came back once the resolvers returned");
+        for _ in 0..200 {
+            if fake.blocked.load(Ordering::SeqCst) == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(fake.blocked.load(Ordering::SeqCst), 0, "every resolver returned");
     }
 }

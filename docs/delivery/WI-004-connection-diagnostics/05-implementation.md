@@ -163,3 +163,28 @@ findings in `03-security-review.md` (C-1, C-3, C-4), on top of e89cfcb.
 Preview (same mocked setup as before, made-up names, no screenshots saved): the FR-7/R-3 flow,
 focus back on the card, and the session card's width and class, as in the table. Escape/Tab
 focus return in the card menu was not walked again.
+
+## Review fixes (round 2)
+
+Fixes for the "Code recheck" in `03-security-review.md` (SEC-8 / F-7 through replacement) and the
+"Recheck" in `05-code-review.md` (R-9, R-10), on top of 79f239b.
+
+| Finding | Fix | Test / evidence |
+|---|---|---|
+| SEC-8 / F-7: replacements piled up resolver threads on one place | Each run has a `Place` (its permit plus a "resolving" token). The run gives the token to its resolver (`Hold`), and the registry keeps a clone. `Registry::begin` reuses a replaced run's place only when the registry holds the only copy of the token, meaning that run's lookup is over. Otherwise it takes a free place, or returns `busy` without cancelling anything. | `diag.rs :: replacing_during_slow_lookup_is_capped` (new): 6 checks of one slow name in one window, with new run ids. At most 4 resolvers are blocked at once (counter in the fake) and only 4 lookups start. The 5th and 6th checks and a later start are `busy`, and the 4th run stays live. Every place comes back when the gate opens. With the old reuse rule put back, the test fails with 6 blocked resolvers. The test opens the gate when it is dropped, so a failure can't hang on blocked threads. `runs_capped_including_resolvers`, `runs_capped_through_connect_and_probe` and `replacing_at_the_cap_is_not_busy` all still pass (the last now drops its tickets' tokens, i.e. lookups that have finished). |
+| R-9: a shared check outlived its tab and dialog | `Check.holders` counts the surfaces showing the check (the dialog, and a tab that adopted it). The dialog closing (`releaseCheck`) and the tab letting go (`dropTabCheck` → `releaseCheck`) each count down. The last one cancels the run. | Preview: dialog closed first: no cancel; then the tab closed: one `diagnose_cancel`. Tab closed first while the dialog was open: no cancel; then the dialog closed: one `diagnose_cancel`. |
+| R-10: the shared check lost the tab's kind and announcement | Opening the dialog for a tab that shows a failure passes the tab's kind as `prior`. Adopting a check that is still waiting for a try (FR-7) gives it the tab's kind before it starts. The shared check announces once: through the dialog while it is open, otherwise through the tab's card. | Preview: the FR-7 flow sent one `diagnose` with `prior: "loginFailed"`; the card-menu check of a "Disconnected" tab sent `prior: "protocol"`. The announcement path is covered by code read only. |
+
+### Results after round 2 (Windows, 2026-12-16)
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | passed |
+| `npm run check:style` | passed |
+| `npm run test:style` | 17 tests, 17 pass, 0 fail |
+| `npm run test:pipeline` | 8 tests, 8 pass, 0 fail |
+| `npm run test:reconnect` | 7 tests, 7 pass, 0 fail |
+| `npm run test:diagnose` | 15 tests, 15 pass, 0 fail |
+| `npm run build` | passed |
+| `cargo clippy --all-targets` | 0 errors; lib 16 warnings, lib test 19 warnings (unchanged) |
+| `cargo test --lib` | 111 passed, 0 failed (1 new), run 3 times without a failure |

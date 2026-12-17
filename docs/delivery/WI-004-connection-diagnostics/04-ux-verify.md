@@ -1,6 +1,6 @@
 # WI-004 UX verification: Connection diagnostics
 
-Verification gate: FAIL
+Verification gate: PASS (after the recheck below; first pass FAIL)
 
 Mode: verify. Built UI at commit `e89cfcb`, checked against `04-ux-review.md` (UX-1 to UX-8,
 States, Wording), the owner's decisions in `00-request.md` and the "Connection check" section of
@@ -75,3 +75,26 @@ A real screen reader, real `prefers-reduced-motion`, phones (`.mobile` 44 px tar
 press-and-hold copy text, no wake link without a relay), WebView2's clipboard and the real
 `close` event, a background tab giving up (silent check shown on switch), the FR-7 wait for a try
 in flight, and real servers and Tailscale.
+
+## Recheck (commit 79f239b)
+
+Same setup as above: the Vite server already running on port 1431 (left running), a new preview
+tab, the same mocks with made-up machines, real key presses. Saved hosts were backed up and
+restored exactly (checked equal), and the tab was closed. Screenshots were looked at only.
+
+| Item | Result |
+|---|---|
+| F-1 session card | With the block, `#overlay .overlay-card` is `overlay-card no-detail has-diag`. The updater card no longer gets either class. The card is 440 px at desktop width, with `max-height: calc(100% - 24px)` and `overflow-y: auto`. At 375 × 480 with "Show all steps" open, the card is 351 px wide and ends at 468 px, and its content (567 px) scrolls inside it. After scrolling, Reconnect sits at 405-441 px and can be reached. Fixed |
+| WI-003 `no-detail` | Now on the session card: "Disconnected" with no reason line gets an 18 px gap under the message before the block's rule. Fixed |
+| F-2 focus after `#diag` | Opened from the menu by keyboard (Shift+F10, Down, Down, Enter), Escape returns focus to the machine's card. Opened by pointer, the Close button also returns focus to the card. Fixed |
+| Menu Escape / Tab | The Menu key then Escape, and Shift+F10, Down, Tab, both close the menu and return focus to the card. Pass |
+| Card-menu check during a reconnect try | The tab was mid-try ("Reconnecting… (try 1 of 8)") when "Check connection" was chosen from the card menu. The dialog showed "Waiting for the current reconnect try to finish…" and sent no `diagnose` until the try failed. Then exactly one `diagnose` ran. The dialog and the "Couldn't reconnect" card showed the same result ("{machine} on your tailnet: offline", the same next step and links). Reconnect stayed focused under the dialog, and only one check announcement was made, next to WI-003's own "Couldn't reconnect" line. Closing the dialog didn't cancel the check, and the card kept its result. Pass |
+| Console | Errors came only from the un-mocked first load and a mocked command (`relay_status`) left unanswered in this pass. Nothing from the change |
+
+One more observation, not counted against the change: when the dialog was driven by script while the
+session view covered the machines page, the card it returns focus to was hidden, and focus stayed
+on the closed dialog's Close button. A person can't open the card menu in that state, so this
+is a test artifact.
+
+The limits listed above still apply: no screen reader, real reduced motion, phone or real
+`close` event.
