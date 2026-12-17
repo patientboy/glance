@@ -36,3 +36,6 @@
 - 2026-12-17 03:48:42 WI-004 ux -> implement
 - 2026-12-17 04:20:47 WI-004 implement -> verify
 - 2026-12-17 04:43:29 WI-004 verify -> release
+- 2026-12-17 18:34:15 WI-004 release -> done
+- 2026-12-17 18:34:16 WI-005 opened: Machines workspace (standard)
+- 2026-12-17 18:36:46 WI-005 requirements -> design

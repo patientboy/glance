@@ -38,9 +38,9 @@ checked. Evidence names tests, commands or work items.
 | CORE-01 | P1 | Stable device/endpoint identity (Tailscale node ID; manual endpoints separate) with an idempotent migration of saved machines and credentials | not started |
 | CORE-02 | P1 | Aliases used everywhere; probes respect custom ports; host/port validation | not started |
 | CORE-03 | P1 | Discovery updates without jitter or focus loss; stale status expires | not started |
-| CORE-04 | P0 | Connection diagnostics: staged evidence (Tailscale, peer, direct/relay, port, auth, certificate) and next steps; safe export | in progress (WI-004, branch `wi-004-connection-diagnostics`) |
-| CORE-05 | P0 | Automatic reconnect: bounded backoff, cancellable, no retry on bad credentials or a refused identity | merged (WI-003, #12 as d0b7203; not yet tried on a real network drop or server) |
-| UX-02 | P1 | Device workspace: favorites, recent, groups, grid/list, filters, keyboard | not started |
+| CORE-04 | P0 | Connection diagnostics: staged evidence (Tailscale, peer, direct/relay, port, auth, certificate) and next steps; safe export | merged (WI-004, #13 as ab9e0da; released in v0.6.0; not yet tried against real servers) |
+| CORE-05 | P0 | Automatic reconnect: bounded backoff, cancellable, no retry on bad credentials or a refused identity | merged (WI-003, #12 as d0b7203; released in v0.6.0; not yet tried on a real network drop or server) |
+| UX-02 | P1 | Device workspace: favorites, recent, groups, grid/list, filters, keyboard | in progress (WI-005, branch `wi-005-machines-workspace`) |
 | UX-03 | P1 | Onboarding: Tailscale state, host setup per OS, first-frame activation | not started |
 | UX-04 | P1 | Session toolbar: pin, quality, clipboard and transfer controls, discoverable shortcuts | not started |
 | UX-05 | P1 | Tabs and detached windows: preferences and focus preserved; background rendering measured | not started (tabs shipped in 0.4.1) |
