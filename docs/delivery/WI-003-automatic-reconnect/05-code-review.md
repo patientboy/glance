@@ -128,3 +128,25 @@ Fix: fill `others` before spawning the reader, or have the reader re-check after
 Real-machine checks (Windows: unplug, sleep/wake, stopping Tailscale during an ARD session, the
 real CLI call) and the probe against real servers have not been run. They belong to the verify
 stage and are not covered by this gate.
+
+## Recheck (2026-12-16)
+
+Review gate: PASS
+
+Reviewed `git diff cab1c6a 375f88e`: `lib.rs`, `rfb/mod.rs`, `rfb/secure.rs`, `main.ts`. Commands
+run here: `cargo test --lib` 71 passed, 0 failed (4 new); `cargo clippy --all-targets` 0 errors,
+16 / 19 warnings, unchanged; `npm run typecheck` passed; `npm run test:reconnect` 7 / 7 pass.
+
+| Item | Status | Evidence |
+|---|---|---|
+| R-1 | Fixed | `end_kind` now turns any `io::Error` in the chain (`transport_failed`), or `phase.lost`, into `dropped`, but only for a live session. `end_kind` runs only from `reader_task`, after the handshake was accepted. `kind_of` itself is unchanged, so pre-session tries keep the six kinds (test asserts `HostUnreachable` there is still `other`). `attempt_failure` still turns anything between `sent` and `accepted` into `loginFailed` (asserted). A `Failure` kind (for example `protocol`) and a non-I/O error (zlib's `anyhow!`) keep their own kinds. `mid_session_socket_errors_are_dropped` covers HostUnreachable, NetworkUnreachable, NetworkDown, AddrNotAvailable and an uncategorised error. |
+| R-2 | Fixed | `decrypt_pump` treats only UnexpectedEof between messages as a clean end. Any other socket error sets `phase.lost`, so the session ends `dropped`. Test: `rsa_aes_socket_failure_is_dropped`. |
+| C-1 | Fixed | `begin` increments `in_flight` only after every refusal check has passed. In `connect` there is no `?` or early return between `begin` and `finish`. `rfb::start` races cancel inside `select!`, and `finish` always runs afterwards. `finish` decrements before the `gen` / missing-record check, so cancelled tries, late results and removed tabs all give their slot back. Manual connects never take one. Test: `parallel_tries_share_the_limit`. |
+| C-2 | Fixed | `tls_record_failed` downcasts `io::Error::get_ref()` to `rustls::Error` and matches `DecryptError` or `AlertReceived(BadRecordMac \| DecryptError)` by type. It is checked before the I/O kinds and before `transport_failed`. An `InvalidData` error carrying the same words stays `other`. Test: `tls_record_tampering_is_told_apart`, which flips a bit through a relay to a real rustls session. |
+| R-3 | Fixed, safe | The `disconnect` runs only when `!tab`, meaning `s` came from `newTab` with a fresh `nextSid++`. No other try can share that sid, and `withTrust` retries create a new tab each time. A manual or automatic reconnect of an existing tab never takes this path. |
+| R-4 | Fixed | `switchTo` re-arms `graceUntil` whenever `t.retry` is set. |
+| R-5 | Fixed | `others` is filled with writer, ticker and crypto handles before the reader is spawned. |
+
+New notes (nit, not blocking):
+- **N-1:** if `rfb::start` panics, the tokio task unwinds before `finish`. That leaks one `in_flight` slot for the endpoint until the app restarts. No panic path is known, so this is a note only.
+- **N-2:** mid-session, a non-tamper rustls error (a protocol violation, or a close_notify missing at EOF) now counts as `dropped` and is retried. That is acceptable: every retry re-runs the pin check.
