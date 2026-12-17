@@ -391,7 +391,8 @@ pub struct PeerFacts {
     pub expired: bool,
     /// `CurAddr` non-empty (its value is dropped at parse).
     pub direct: bool,
-    /// `Relay` non-empty, and its region if it is a plain code.
+    /// Active (recent traffic) with no `CurAddr` but a `Relay`: going through DERP. An idle peer
+    /// has a home `Relay` too, so it is not "relayed" (R-5); its region is still kept.
     pub relayed: bool,
     pub region: Option<Region>,
 }
@@ -442,7 +443,7 @@ pub fn parse_status(json: &str, known: &mut Known) -> Option<DiagStatus> {
             online: p["Online"].as_bool(),
             expired: p["Expired"].as_bool() == Some(true),
             direct: p["CurAddr"].as_str().is_some_and(|s| !s.is_empty()),
-            relayed: !relay.is_empty(),
+            relayed: p["Active"].as_bool() == Some(true) && !relay.is_empty(),
             region: Region::parse(relay),
         };
         peers.push((facts, names));
@@ -704,10 +705,21 @@ pub fn evaluate(e: &Evidence) -> [Option<StageEvent>; 9] {
     // S6-S9: the server, from the probe; S8 and S9 also from the original failure.
     let Some(p) = &e.probe else { return finish(s, e.over) };
     let prior = e.prior;
+    // What this run sees at S7 (used below, and to decide whether an earlier `protocol` is S6's).
+    // A 3.3 server picks the type itself, and `connect` takes only 1 or 2 from it (R-6).
+    let rfb33 = matches!(p.hello, Some((3, minor)) if minor < 7);
+    let supported: &[u32] = if rfb33 { &[1, 2] } else { &SUPPORTED };
+    let s7_fails_here = match &p.end {
+        End::Types(t) => !t.iter().any(|x| supported.contains(x)),
+        End::Refused(_) | End::Closed | End::NotVnc | End::ClosedBeforeHello => true,
+        End::TimedOut => false,
+    };
     let s6 = match (p.hello, &p.end) {
         (Some((major, minor)), _) => {
             let rfb = |d: &mut Data| d.rfb = Some(Rfb { major, minor });
-            if prior == Some(FailKind::Protocol) {
+            // `protocol` also covers login methods Glance can't use: S6 is blamed only when this
+            // run found nothing wrong at S6 or S7 (R-4).
+            if prior == Some(FailKind::Protocol) && !s7_fails_here {
                 earlier(with(st(6, O::Failed, C::Protocol), rfb))
             } else {
                 with(st(6, O::Passed, C::Rfb), rfb)
@@ -726,7 +738,7 @@ pub fn evaluate(e: &Evidence) -> [Option<StageEvent>; 9] {
         st(7, O::CantCheck, C::TookTooLong)
     } else {
         match &p.end {
-            End::Types(t) if t.iter().any(|x| SUPPORTED.contains(x)) => {
+            End::Types(t) if t.iter().any(|x| supported.contains(x)) => {
                 if prior == Some(FailKind::Refused) {
                     earlier(st(7, O::Failed, C::Refused))
                 } else {
@@ -893,6 +905,8 @@ fn invisible(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
         | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}'
+        | '\u{0600}'..='\u{0605}' | '\u{06DD}' | '\u{070F}' | '\u{08E2}' | '\u{110BD}' | '\u{110CD}'
+        | '\u{13430}'..='\u{1343F}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
         | '\u{E0000}'..='\u{E007F}')
 }
 
@@ -1082,7 +1096,9 @@ async fn gather(r: &mut Runner<'_>, ask: &Ask, env: &dyn DiagEnv, limits: Limits
         }
     };
     let lookup = async {
-        match tokio::time::timeout(limits.lookup, env.lookup(ask.host.clone(), ask.port, slot)).await {
+        // The resolver gets a clone: the run keeps its place until it ends (R-1), and the
+        // resolver thread keeps it until the OS returns, even after a cancel (F-7).
+        match tokio::time::timeout(limits.lookup, env.lookup(ask.host.clone(), ask.port, slot.clone())).await {
             Ok(Ok(v)) => v,
             _ => Vec::new(),
         }
@@ -1304,6 +1320,9 @@ struct Entry {
     endpoint: String,
     /// Dropping it cancels the run.
     _cancel: oneshot::Sender<()>,
+    /// The run's place, shared with the run (and its resolver), so a run replacing this one can
+    /// take it over instead of needing a free one (R-2).
+    slot: Slot,
 }
 
 /// The live checks, keyed by "window label:run id", beside (never inside) the tabs' records.
@@ -1327,21 +1346,26 @@ pub struct Ticket {
 
 impl Registry {
     /// Starts a run. A run for the same endpoint in the same window (or the same run id) is
-    /// cancelled first. `busy` when all places are taken (live runs or resolvers still working).
+    /// cancelled and the new run takes over its place. Otherwise `busy` when all places are taken
+    /// (live runs, or resolvers still working); then nothing is cancelled.
     pub fn begin(&self, window: &str, run: u32, endpoint: &str) -> Result<Ticket, DiagError> {
         let key = format!("{window}:{run}");
         let prefix = format!("{window}:");
         let mut g = self.runs.lock().unwrap();
         let old: Vec<String> = g.0.iter().filter(|(k, e)| **k == key || (k.starts_with(&prefix) && e.endpoint == endpoint)).map(|(k, _)| k.clone()).collect();
+        // Capacity first: a replaced run's place, else a free one. Nothing is cancelled before this.
+        let slot = match old.first().and_then(|k| g.0.get(k)) {
+            Some(e) => e.slot.clone(),
+            None => Arc::new(self.slots.clone().try_acquire_owned().map_err(|_| DiagError::busy())?),
+        };
         let dropped: Vec<Entry> = old.iter().filter_map(|k| g.0.remove(k)).collect();
-        let slot = self.slots.clone().try_acquire_owned().map_err(|_| DiagError::busy())?;
         g.1 += 1;
         let id = g.1;
         let (tx, rx) = oneshot::channel();
-        g.0.insert(key.clone(), Entry { id, endpoint: endpoint.to_string(), _cancel: tx });
+        g.0.insert(key.clone(), Entry { id, endpoint: endpoint.to_string(), _cancel: tx, slot: slot.clone() });
         drop(g);
         drop(dropped);
-        Ok(Ticket { key, id, cancel: rx, slot: Arc::new(slot) })
+        Ok(Ticket { key, id, cancel: rx, slot })
     }
     fn finish(&self, key: &str, id: u64) {
         let mut g = self.runs.lock().unwrap();
@@ -1417,7 +1441,10 @@ pub mod fake {
         /// Accepts, sends these bytes, then records what it gets until the client closes.
         Says(Vec<u8>),
         Refuses(io::ErrorKind),
+        /// The TCP connect never completes.
         Hangs,
+        /// Accepts, then never sends a byte (the probe waits).
+        Silent,
     }
 
     pub struct Fake {
@@ -1499,6 +1526,7 @@ pub mod fake {
             "Online": online,
             "CurAddr": cur_addr,
             "Relay": relay,
+            "Active": true,
             "Addrs": ["192.168.1.20:41641", "203.0.113.7:41641"]
         })
     }
@@ -1545,6 +1573,15 @@ pub mod fake {
                 match &self.server {
                     Server::Refuses(k) => Err(io::Error::from(*k)),
                     Server::Hangs => std::future::pending().await,
+                    Server::Silent => {
+                        let (client, mut server) = tokio::io::duplex(1 << 16);
+                        tokio::spawn(async move {
+                            let mut buf = [0u8; 64];
+                            while matches!(server.read(&mut buf).await, Ok(n) if n > 0) {}
+                        });
+                        let (cr, cw) = tokio::io::split(client);
+                        Ok(Conn { r: Box::new(cr), w: Box::new(cw), peer: addr, local: self.local })
+                    }
                     Server::Says(bytes) => {
                         let (client, server) = tokio::io::duplex(1 << 16);
                         let (cr, cw) = tokio::io::split(client);
@@ -1805,6 +1842,31 @@ mod tests {
         }
     }
 
+    /// R-4: an earlier `protocol` blames S6 only when this run finds nothing wrong at S6 or S7.
+    /// R-6: a 3.3 server's own choice passes S7 only if `connect` takes it (1 or 2).
+    #[test]
+    fn protocol_and_rfb33_types() {
+        let with = |hello, end| Evidence { prior: Some(FailKind::Protocol), probe: Some(probe::Probe { hello: Some(hello), end }), ..healthy() };
+        let e = with((3, 8), End::Types(vec![16]));
+        assert_eq!((row(&e, 6), row(&e, 7)), ((Outcome::Passed, Code::Rfb), (Outcome::Failed, Code::NoneSupported)));
+        assert!(!evaluate(&e)[5].as_ref().unwrap().earlier);
+        let e = with((3, 8), End::Closed);
+        assert_eq!((row(&e, 6), row(&e, 7)), ((Outcome::Passed, Code::Rfb), (Outcome::Failed, Code::Closed)));
+        let e = with((3, 8), End::Types(vec![2]));
+        assert_eq!(row(&e, 6), (Outcome::Failed, Code::Protocol), "nothing reproduced: the earlier failure stands");
+        assert!(evaluate(&e)[5].as_ref().unwrap().earlier);
+        for t in [5, 19, 30, 129] {
+            let e = Evidence { probe: Some(probe::Probe { hello: Some((3, 3)), end: End::Types(vec![t]) }), ..healthy() };
+            assert_eq!(row(&e, 7), (Outcome::Failed, Code::NoneSupported), "3.3 type {t}");
+        }
+        for t in [1, 2] {
+            let e = Evidence { probe: Some(probe::Probe { hello: Some((3, 3)), end: End::Types(vec![t]) }), ..healthy() };
+            assert_eq!(row(&e, 7), (Outcome::Passed, Code::Offers), "3.3 type {t}");
+        }
+        let e = Evidence { probe: Some(probe::Probe { hello: Some((3, 8)), end: End::Types(vec![30]) }), ..healthy() };
+        assert_eq!(row(&e, 7), (Outcome::Passed, Code::Offers));
+    }
+
     #[tokio::test]
     async fn prior_in_report() {
         let (r, _) = check(&Fake::default(), "100.101.102.103", Some(FailKind::Dropped), Limits::default()).await;
@@ -1861,6 +1923,16 @@ mod tests {
         let s = parsed(&status("Running", pj)).unwrap();
         let p = s.find(Some(addr), "x", &mut Known::default()).unwrap();
         assert!(p.expired && p.relayed && p.region.is_none());
+        // R-5: an idle peer (not Active) has a home Relay but isn't relayed: S4 reads "not known yet".
+        let mut idle = peer(true, "", "fra");
+        idle["Active"] = serde_json::json!(false);
+        let s = parsed(&status("Running", idle)).unwrap();
+        let p = s.find(Some(addr), "x", &mut Known::default()).unwrap();
+        assert!(!p.direct && !p.relayed);
+        let mut missing = peer(true, "", "fra");
+        missing.as_object_mut().unwrap().remove("Active");
+        let s = parsed(&status("Running", missing)).unwrap();
+        assert!(!s.find(Some(addr), "x", &mut Known::default()).unwrap().relayed, "no Active field: not relayed");
         assert_eq!(Region::parse("acmehq1"), Some(Region("acmehq1".into())));
         assert_eq!(Region::parse("toolongcode"), None);
     }
@@ -2300,5 +2372,61 @@ mod tests {
         assert!(cancel.try_recv().is_err() && reg.live() == 1, "the first run was cancelled");
         let _c = reg.begin("other", 3, "m:5900").unwrap();
         assert_eq!(reg.live(), 2, "another window's run on the same machine is its own");
+    }
+
+    /// R-1: the place is held for the whole run, not only the lookup. Four runs waiting on servers
+    /// that never answer (IP literals, the lookup already done) leave no place for a fifth.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn runs_capped_through_connect_and_probe() {
+        let reg = Arc::new(Registry::default());
+        // Two runs stuck in the TCP connect, two in the probe.
+        let connecting = Arc::new(Fake { server: Server::Hangs, ..Default::default() });
+        let probing = Arc::new(Fake { server: Server::Silent, ..Default::default() });
+        let connects = || connecting.connects.lock().unwrap().len() + probing.connects.lock().unwrap().len();
+        let mut tasks = Vec::new();
+        for run in 1..=MAX_RUNS as u32 {
+            let reg = reg.clone();
+            let fake = if run % 2 == 0 { connecting.clone() } else { probing.clone() };
+            tasks.push(tokio::spawn(async move {
+                let a = Ask { run, host: format!("100.101.102.{run}"), port: 5900, username_set: false, prior: None };
+                diagnose(&reg, &format!("w{run}"), a, &*fake, Limits::default(), &meta(), &|_| {}).await
+            }));
+        }
+        // Every run is past its lookup and connected (waiting in the probe).
+        for _ in 0..400 {
+            if connects() == MAX_RUNS {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(connects(), MAX_RUNS);
+        let lookups = connecting.lookups.load(std::sync::atomic::Ordering::SeqCst) + probing.lookups.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(lookups, MAX_RUNS, "every lookup has returned");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(reg.begin("w9", 9, "100.101.102.9:5900").map(|_| ()), Err(DiagError { code: "busy" }));
+        // A refused fifth cancelled nothing.
+        assert_eq!(reg.live(), MAX_RUNS);
+        for run in 1..=MAX_RUNS as u32 {
+            reg.cancel(&format!("w{run}"), run);
+        }
+        for t in tasks {
+            assert_eq!(t.await.unwrap(), Err(DiagError { code: "cancelled" }));
+        }
+        assert!(reg.begin("w9", 9, "100.101.102.9:5900").is_ok(), "places free once the runs end");
+    }
+
+    /// R-2: at the cap, a run replacing an older one for the same machine takes over its place
+    /// instead of cancelling it and then being refused.
+    #[test]
+    fn replacing_at_the_cap_is_not_busy() {
+        let reg = Registry::default();
+        let held: Vec<Ticket> = (1..=MAX_RUNS as u32).map(|i| reg.begin("main", i, &format!("m{i}:5900")).unwrap()).collect();
+        assert_eq!(reg.begin("main", 50, "other:5900").map(|_| ()), Err(DiagError { code: "busy" }));
+        assert_eq!(reg.live(), MAX_RUNS, "nothing cancelled by a refused run");
+        let newer = reg.begin("main", 51, "m1:5900");
+        assert!(newer.is_ok(), "the replacement took over the old run's place");
+        assert_eq!(reg.live(), MAX_RUNS);
+        assert_eq!(reg.begin("main", 52, "other:5900").map(|_| ()), Err(DiagError { code: "busy" }), "still four places");
+        drop(held);
     }
 }

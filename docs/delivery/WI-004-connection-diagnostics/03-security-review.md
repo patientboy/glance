@@ -202,3 +202,55 @@ B1: the diagnostic probe (writes only the version after a valid hello; bounded r
 server text). B2: F-9 residual. B4: `diagnose` / `diagnose_cancel`, the full-status CLI call, page
 network reach through `probe`/`connect`/`diagnose`, and `csp: null` as an open risk. Review log
 line added.
+
+## Code review
+
+Mode: code, 2026-12-16, commit `e89cfcb` (`git diff bbe8acc e89cfcb`). Read `probe.rs` in full;
+`diag.rs` (types, `Ask`, `RealEnv`, `parse_status`, `find`, S8 rules, cleaner, `gather`, `run`,
+`export_text`, `Registry`, `diagnose`, security tests); `tailscale.rs` `status_full`/`read_capped`;
+`lib.rs` commands, `Destroyed`, tests; `diagui.ts` render/copy; new `main.ts` sinks; `index.html`.
+Ran `cargo test --lib`: 107 passed, 0 failed. `npm run test:diagnose`: 15 passed, 0 failed.
+
+### Conditions
+
+| | Verdict | Code | Test (ran, passing) |
+|---|---|---|---|
+| SEC-1 | Met | `diag.rs:1002-1033` order: lossy decode → drop Cc and `invisible` (`:892`, incl. U+00AD, U+061C, U+180E, U+200B-200F, bidi, U+2060-2064, U+FEFF, U+FFF9-FFFB, tags) → all `is_whitespace` (U+2028/2029) to one space → markers looped out → names (char-wise `fold`, `:857-890`) → address scan (`:905-956`) → e-mail/DNS runs → 200 chars | `server_text_cleaning`, `probe::refusal_reason_cleaned` |
+| SEC-2 | Met | `Data`/`TargetInfo`/`Report` (`diag.rs:197-262`) carry only codes, numbers, `AddrClass`, `trust::Kind`, `Region`, cleaned `reason`; `parse_status` drops `CurAddr` value (`:444`); export from typed fields only, `reason` never written (`:1231-1298`, owner's decision) | `report_has_no_private_values` (every event, `Report` JSON, export; with and without a planted reason), `export_format` |
+| SEC-3 | Met | `diagui.ts:290` `textContent`; no HTML sink in `diagui.ts`/`diagnose.ts`; the one new `innerHTML` (`main.ts:2539`) is `iconFor`'s constant SVG; `announcement` excludes server text; copy = `Report.export` exactly (`diagui.ts:359`) | `diagnose.test.mjs` "wording never formats markup" (source grep) + recorded preview with `<img onerror>` reason |
+| SEC-4 | Met | only `trust::pinned`/`endpoint`/`carriage` (`diag.rs:1141,1152`) | `trust_state_unchanged` (memory incl. `offered`/`offered_login`, approvals still accepted), `trust_readers_only`. Files: deviation 1 accepted (no writer is reachable) |
+| SEC-5 | Met | `diag.rs:755-781`: S8 only Info/Failed/CantCheck | `evaluate_rows` (`assert_ne!(.., Passed)`) |
+| SEC-6 | Met | `probe.rs:79-97` write only after `is_strict_hello`; one `timeout_at` deadline over every read, the write and the FIN; reason `u32` len, `min(1024)` alloc (`:132-145`); 3.3 type kept as `u32` (`:120`); `NotVnc`/`ClosedBeforeHello` carry no bytes; S2 from `conn.peer`/`conn.local` (`diag.rs:1141`), one lookup | `bytes_sent_are_only_the_version`, `no_bytes_to_non_rfb`, `trickle_hits_deadline`, `huge_reason_length`, `huge_reason_capped`, `rfb33_type_over_255`, `one_connection`, `cancel_drops_socket` |
+| SEC-7 | Met | `tailscale.rs:77-110`: fixed path only, `STATUS_ARGS`, stdin/stderr null, stdout piped, `take(cap+1)`, `start_kill` on cap/error, `kill_on_drop` on timeout/cancel, no window; phones never spawn | `status_args_fixed`, `read_capped`, `read_capped_piped_child` |
+| SEC-8 | Met | `Registry` semaphore of 4; the `Slot` moves into our own `spawn_blocking` (`diag.rs:354-362`); keys `window:run`; `diagnose_cancel` and `Destroyed` take the label from the webview (`lib.rs:801,882`) | `runs_capped_including_resolvers`, `same_endpoint_replaces_older_run`, `diagnose_cancel_scoped_to_window` |
+| SEC-9 | Met | no print macros in `diag.rs`/`probe.rs`/`status_full`, no `console.*` in `diagui.ts`/`diagnose.ts` or new `main.ts` lines; `Ask` has one `String` | `trust_readers_only` bans the macros; grep |
+| SEC-10 | Met | `diag` has no handle on `Tabs`; `prior` only feeds `evaluate`/export | `lib.rs :: diagnose_leaves_tabs` (gens, records, `sends`, `in_flight`) |
+
+### Attacks tried (all held)
+
+Non-RFB greetings (SSH, HTTP, SMTP, `RFB 003.008\r`): zero bytes written. `u32::MAX` reason
+length: 1 KiB buffer, ends at deadline. 255 types: `vec![0; 255]` max. 3.3 type 286: stays 286.
+Byte-per-90 ms drip, before and after hello: one absolute deadline ends it. Invalid UTF-8: lossy,
+no panic; non-ASCII host names fold char-wise, no byte-index reuse. Reassembled
+`UNTRUSTED\u{200B}_SERVER`: removed (invisibles dropped before markers). No ClientInit, no type
+choice, nothing credential-derived; `diagnose` takes no credential. WI-003 records untouched.
+
+### Findings (none blocking)
+
+- **C-1 (Low).** `invisible()` omits some Cf characters (U+0600-0605, U+06DD, U+070F, U+08E2,
+  U+110BD, U+13430-1343F, U+1D173-1D17A). Screen only now (one `textContent` element, whitespace
+  collapsed, never exported), so no forged export lines; hardening: drop
+  `GeneralCategory::Format` generally if a Unicode-table crate is ever added.
+- **C-2 (Low).** `Known::add_whole` skips names under 3 chars, so a bare 2-letter peer name in a
+  reason survives on screen (dotted forms are still caught by the DNS-run rule). Accepted: screen
+  only, the server could say any name it knows anyway.
+- **C-3 (Low, not security).** `Registry::begin` cancels an older same-endpoint run before
+  taking a slot; if all 4 are held it returns `busy` with the older run already cancelled.
+- **C-4 (doc).** THREAT-MODEL B1 says server text is "shown or exported only as cleaned
+  `ServerText`"; since the owner's decision it is never exported. Should read "shown on screen
+  only, as text, as cleaned `ServerText`; never in the export". The B4 WI-004 text is accurate.
+
+Not touched, confirmed: no capability change, no new dependency, no `share.rs`/`wake.rs` change
+(F-9 residual stays as recorded), CSP still `null` (B4 open risk, unchanged).
+
+Code gate: PASS

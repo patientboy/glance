@@ -320,3 +320,5 @@ is hidden until a run has finished.
 
 `docs/design/ux-guide.md` gains a "Connection check" section recording the block, glyphs, one next
 step, announcements and the export preview.
+
+Verification gate: FAIL (see 04-ux-verify.md)

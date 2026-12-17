@@ -125,3 +125,41 @@ Escape/Tab focus return and the menu entry being hidden for a connected machine 
 9. A manual connect that ends with `withTrust`'s own "keeps showing a different identity / keeps
    changing how it logs in" errors (not connect errors) gets no automatic check.
 10. `client_version()` returns a struct and is shared by `connect` and the probe (refactor only).
+
+## Review fixes (round 1)
+
+Fixes for `05-code-review.md` (R-1 to R-8), `04-ux-verify.md` (F-1, F-2) and the code-review
+findings in `03-security-review.md` (C-1, C-3, C-4), on top of e89cfcb.
+
+| Finding | Fix | Test / evidence |
+|---|---|---|
+| R-1 (blocking) run cap only covered the lookup | `gather` gives the resolver `slot.clone()` and keeps its own until the run ends; the registry entry also holds the place until the run finishes or is cancelled. A cancelled run's resolver thread still holds its clone (F-7 unchanged). | `diag.rs :: runs_capped_through_connect_and_probe` (new): two runs stuck in the TCP connect, two in the probe, every lookup returned; a fifth `begin` is `busy` and cancels nothing; places come back once the runs end. `runs_capped_including_resolvers` kept. Either change alone makes the new test pass, so it pins the behaviour rather than which line provides it. |
+| R-2 / C-3 replacing at the cap returned `busy` after cancelling | `Registry::begin` checks capacity first: a run replacing one for the same window and endpoint takes over that run's place; otherwise a free place or `busy`, with nothing cancelled. | `diag.rs :: replacing_at_the_cap_is_not_busy` (new) |
+| R-3 FR-7 path ended in "Check cancelled." | One check per machine: a tab whose failure check would start while the card-menu dialog's check for that machine is waiting or running shows the dialog's check instead (`adoptCheck`); opening the dialog for a tab that is showing a check does the same. An adopted check keeps running when the dialog closes and its result stays on the tab. | Preview: try in flight → dialog waiting → the try fails (`failed`) → exactly one `diagnose` call; the dialog and then the tab's card both show the same result. |
+| R-4 earlier `protocol` blamed S6 | S6 is marked from an earlier `protocol` only when this run finds nothing wrong at S6 or S7; otherwise S7's reproduced failure is shown. | `diag.rs :: protocol_and_rfb33_types` (new) |
+| R-5 idle peers read "relayed" | `relayed` needs `Active: true`, no `CurAddr` and a `Relay`; an idle peer (or one without `Active`) reads "Not known yet". Fixture peers now carry `Active`. | `diag.rs :: parse_status_peers` (idle and missing `Active` cases added) |
+| R-6 3.3 types `connect` refuses | For a 3.x server below 3.7, S7 passes only types 1 and 2 (what `connect` accepts from a 3.3 server). | `diag.rs :: protocol_and_rfb33_types` |
+| R-7 reopening `#diag` cancelled the new check | Opening cancels the old check itself; the `close` listener does nothing if the dialog is already open again. | code read (the dialog is modal, so this cannot happen from the UI) |
+| R-8 / F-2 focus after `#diag` | "Check connection" from a card's menu gives the card focus before the dialog opens, so closing the dialog returns focus to the card. | Preview: after closing, `document.activeElement` was the card. |
+| F-1 (blocking) wrong `.overlay-card` | `setOverlay`, `renderCheck` and the WI-003 `no-detail` toggle now use `#overlay .overlay-card`. This also fixes a WI-003 bug already on main: `no-detail` was being set on the hidden "Updating Glance…" card instead of the session card, so the session card's message spacing for states without a reason line was never applied. | Preview: session card `has-diag`, 440 px wide, `max-height: calc(100% - 24px)`; `#updating .overlay-card` stays `overlay-card`. |
+| C-1 | `invisible()` also drops U+0600-0605, U+06DD, U+070F, U+08E2, U+110BD, U+110CD, U+13430-1343F, U+1BCA0-1BCA3, U+1D173-1D17A. | `server_text_cleaning` still passes |
+| C-2 | Not changed: accepted in the review (screen only). | |
+| C-4 | THREAT-MODEL B1 now says server text is shown on screen as text only and never exported. | |
+
+### Results after the fixes (Windows, 2026-12-16)
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | passed |
+| `npm run check:style` | passed |
+| `npm run test:style` | 17 tests, 17 pass, 0 fail |
+| `npm run test:pipeline` | 8 tests, 8 pass, 0 fail |
+| `npm run test:reconnect` | 7 tests, 7 pass, 0 fail |
+| `npm run test:diagnose` | 15 tests, 15 pass, 0 fail |
+| `npm run build` | passed |
+| `cargo clippy --all-targets` | 0 errors; lib 16 warnings, lib test 19 warnings (unchanged) |
+| `cargo test --lib` | 110 passed, 0 failed (3 new), run 3 times without a failure |
+
+Preview (same mocked setup as before, made-up names, no screenshots saved): the FR-7/R-3 flow,
+focus back on the card, and the session card's width and class, as in the table. Escape/Tab
+focus return in the card menu was not walked again.

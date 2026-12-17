@@ -289,7 +289,7 @@ function cardMenu(anchor: HTMLElement, t: Target, asleep: boolean, fromKeyboard 
   item("Connect", () => openLogin(t));
   if (!plat.mobile) item("Connect in a new window", () => openInNewWindow(t));
   // Not while that machine is connected here (WI-004).
-  if (!tabFor(t)?.connected) item("Check connection", () => checkMachine(t));
+  if (!tabFor(t)?.connected) item("Check connection", () => checkMachine(t, anchor.closest<HTMLElement>(".card")));
   item(asleep ? "Wake" : "Wake (if it goes to sleep)", () => wakeMachine(t));
   item("Machine settings…", () => openMachine(t));
   menu.addEventListener("keydown", (e) => {
@@ -314,8 +314,12 @@ function cardMenu(anchor: HTMLElement, t: Target, asleep: boolean, fromKeyboard 
   setTimeout(() => document.addEventListener("click", () => menu.remove(), { once: true }));
 }
 
-/** "Check connection" from a machine's menu: the dialog, started at once (FR-2, FR-7). */
-function checkMachine(t: Target) {
+/**
+ * "Check connection" from a machine's menu: the dialog, started at once (FR-2, FR-7). Focus goes
+ * back to the machine's card when it closes (UX-4). An open tab for the machine shows this same
+ * check instead of running its own (R-3).
+ */
+function checkMachine(t: Target, card?: HTMLElement | null) {
   const tab = tabFor(t);
   const username = tab?.lastConnect?.username ?? prefs.get(t.host).username ?? "";
   // While that machine's tab is trying to reconnect, its try finishes first (FR-7).
@@ -323,7 +327,8 @@ function checkMachine(t: Target) {
     const r = tabFor(t)?.retry;
     return r?.phase === "trying" ? r.tryPromise : undefined;
   };
-  dg.openCheckDialog(t, username !== "", tryInFlight);
+  const c = dg.openCheckDialog(t, username !== "", tryInFlight, card);
+  if (tab && !tab.gone && !tab.connected && (dg.isLive(tab.check) || showsCheck(tab))) adoptCheck(tab, c);
 }
 
 function makeCard(o: { name: string; sub: string; os?: string; online?: boolean; status?: string; ok?: boolean }) {
@@ -1427,7 +1432,7 @@ function setOverlay(c: Card, enter: boolean) {
   const detail = $("overlay-detail");
   detail.textContent = c.detail ?? "";
   detail.classList.toggle("hidden", !c.detail);
-  document.querySelector(".overlay-card")!.classList.toggle("no-detail", !c.detail);
+  document.querySelector("#overlay .overlay-card")!.classList.toggle("no-detail", !c.detail);
   $("overlay-actions").classList.toggle("hidden", c.buttons.length === 0);
   for (const b of ["stop", "now", "back", "retry"] as const) $(`overlay-${b}`).classList.toggle("hidden", !c.buttons.includes(b));
   const now = $<HTMLButtonElement>("overlay-now");
@@ -1435,7 +1440,7 @@ function setOverlay(c: Card, enter: boolean) {
   now.disabled = !!c.nowDisabled;
   // A check belongs only to the end states; renderOverlay puts it back for those.
   overlayBlock.render(null);
-  document.querySelector(".overlay-card")!.classList.remove("has-diag");
+  document.querySelector("#overlay .overlay-card")!.classList.remove("has-diag");
   // The phone's keyboard would cover the buttons.
   if (wasHidden) soft.hide();
   // Focus moves only on entering a state, only with no dialog or menu open.
@@ -1540,7 +1545,7 @@ function renderCheck(t: Tab) {
   if (t !== active || $("overlay").classList.contains("hidden")) return;
   const c = showsCheck(t) ? t.check : null;
   overlayBlock.render(c);
-  document.querySelector(".overlay-card")!.classList.toggle("has-diag", !!c);
+  document.querySelector("#overlay .overlay-card")!.classList.toggle("has-diag", !!c);
 }
 
 /**
@@ -1548,7 +1553,10 @@ function renderCheck(t: Tab) {
  * A tab in the background runs silently; its result is shown when it is switched to.
  */
 function startTabCheck(t: Tab, kind: string | null, run = true) {
-  dg.cancelCheck(t.check, true);
+  // The person's own check of this machine is running (FR-7): the tab shows that one (R-3).
+  const mine = run ? dg.liveDialogCheck(t.target) : null;
+  if (mine) return adoptCheck(t, mine);
+  dropTabCheck(t);
   const c = dg.newCheck(t.target, kind, !!t.lastConnect?.username, () => t.check === c && renderCheck(t));
   c.done = () => {
     if (t.check === c && t === active && !$("overlay").classList.contains("hidden") && showsCheck(t)) overlayBlock.announce(c);
@@ -1560,8 +1568,19 @@ function startTabCheck(t: Tab, kind: string | null, run = true) {
 
 /** Cancels and forgets a tab's check (a new try, Reconnect, connected, closed). */
 function dropTabCheck(t: Tab) {
-  dg.cancelCheck(t.check, true);
+  // A check taken over from the dialog is the dialog's: only let go of it.
+  if (!t.check?.shared) dg.cancelCheck(t.check, true);
   t.check = null;
+}
+
+/** The tab shows the dialog's check (one check per machine); it stays when the dialog closes. */
+function adoptCheck(t: Tab, c: dg.Check) {
+  if (t.check === c) return;
+  dropTabCheck(t);
+  c.shared = true;
+  c.watchers.push(() => t.check === c && renderCheck(t));
+  t.check = c;
+  renderCheck(t);
 }
 
 /** One clock for the shown tab's countdown text; runs only while it is waiting. */

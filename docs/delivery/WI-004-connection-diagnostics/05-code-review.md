@@ -1,0 +1,126 @@
+# WI-004 Code review: Connection diagnostics
+
+Review gate: FAIL
+
+## What I reviewed
+
+Commit `e89cfcb` on `wi-004-connection-diagnostics` (`git diff bbe8acc e89cfcb`, 16 files, +4415/-20).
+I read the change against `00-request.md` (owner decisions), `01-requirements.md`, `02-design.md`,
+`03-security-review.md` (SEC-1..SEC-10) and checked what `05-implementation.md` claims.
+Files: `src-tauri/src/diag.rs`, `rfb/probe.rs`, `rfb/mod.rs`, `rfb/trust.rs`, `tailscale.rs`, `lib.rs`,
+`src/diagnose.ts`, `src/diagui.ts`, `src/main.ts`, `index.html`, `src/style.css`.
+
+Commands I ran (Windows, 2026-12-16):
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | passed (no output from `tsc --noEmit`) |
+| `npm run test:diagnose` | 15 tests, 15 pass, 0 fail |
+| `npm run test:reconnect` | 7 tests, 7 pass, 0 fail |
+| `npm run check:style` | passed |
+| `cargo clippy --all-targets` (src-tauri) | 0 errors; lib 16 warnings, lib test 19 (16 duplicates). They are all in files this change didn't add or in lines it didn't touch (`rfb/mod.rs:980-1125`, `decode.rs`, `host/*`, `tailscale.rs:188` `peers`, `wake.rs`, `secure.rs:76`) |
+| `cargo test --lib` (src-tauri) | 107 passed, 0 failed, 0 ignored (36 new: 21 `diag`, 10 `probe`, 3 `tailscale`, 2 `diagnose_tests`) |
+
+The account's numbers match these results. One claim does not hold: "at most 4 runs" / SEC-8 Met (R-1).
+
+What I checked and found sound: the probe writes nothing before a strict `RFB ddd.ddd\n` and only
+the 12-byte version after it. The probe has one deadline over reads, write and FIN. It reads 3.7/3.8
+type lists and the 3.3 `u32` type correctly, including `n = 0` / type 0 with a bounded reason.
+`client_version` keeps the handshake's mapping (3.889 → 3.8). D4: after the CLI and lookup,
+`stopped()` returns before any TCP connect when S1 or S3 failed (`diag.rs:1119`). S2 is taken only
+from the connected socket. Cancel drops the socket and the CLI child (`kill_on_drop`), and window
+`Destroyed` ends that window's runs. `parse_status` handles `"Peer": null`, a missing `Online`
+(cantCheck), `Expired` and region validation. Server text reaches the page through `textContent`
+only and is never in the export. `diag` doesn't touch `Tabs`.
+
+## Findings
+
+### R-1 The run cap only counts lookups, not live runs (blocking)
+Where: `src-tauri/src/diag.rs:1085` (with `:354-361`, `:1167`, `:1386-1388`).
+What happens: `gather` moves the run's only `Slot` into `env.lookup(...)`, and `RealEnv::lookup`
+moves it into the `spawn_blocking` closure, which drops it when the resolver returns. Nothing else
+holds a clone. So once a run's lookup finishes (milliseconds for an IP literal), its semaphore permit
+is released while the run goes on through connect (≤ 7 s) and probe (≤ 5 s).
+Scenario: the page starts runs with different run ids or endpoints. Every one is accepted, with no
+limit on concurrent TCP connections. The design ("at most 4 live runs in the app (else error
+`busy`)") and SEC-8 ("Run limits include resolver threads") are not met. Both the implementation
+account and the security review's code check record SEC-8 as met.
+`runs_capped_including_resolvers` blocks every run inside the fake lookup, so it can't see this.
+Fix: pass `slot.clone()` to `lookup` and keep `slot` alive until `run` ends. Add a test with
+`Server::Hangs` and an IP literal: with 4 runs in the probe, a 5th `begin` is `busy`.
+
+### R-2 A replacing run cancels the old one even when it then gets `busy` (should fix)
+Where: `diag.rs:1335-1337`.
+What happens: `begin` removes the replaced entries for the same key or endpoint (and so cancels them)
+before `try_acquire_owned`. If no slot is free, it returns `busy` and both checks are lost. After
+R-1's fix this happens every time a replacement is made at the cap, because the old run's permit is
+only released after its future is dropped, which is later than the synchronous `try_acquire`.
+Fix: acquire first and remove only on success, or count the replaced runs' permits as free.
+
+### R-3 The FR-7 path itself ends in "Check cancelled." (should fix)
+Where: `src/main.ts:1658-1668` (`tryNow`), `src/diagui.ts:48-53` (dialog waits on `tryPromise`),
+`diag.rs:1335` (one run per window and endpoint).
+Scenario: the person opens "Check connection" from the card while that tab's try is in flight, so the
+dialog waits for the try. The try fails as the last one (`gaveUp`) or non-retryably (`failed`).
+`tryNow`'s catch runs first: `setPhase` → `startTabCheck` → `diagnose`. Then the dialog's own
+`diagnose` starts for the same endpoint, and Rust cancels the tab's run. When the dialog closes,
+the overlay shows "Check cancelled." (or the dialog does, if the IPC order flips). The same happens
+when a dialog check runs during `waiting` and the scheduled try ends in `gaveUp`. Deviation 8
+discloses the replacement, but not that the designed FR-7 flow triggers it.
+Fix: one check per tab and target. The dialog could adopt `t.check` when it is live, or
+`startTabCheck` could skip and later show the dialog's result. Or Rust could replace only within
+the same surface.
+
+### R-4 An earlier `protocol` failure blames S6 even when the check reproduces an S7 failure (should fix)
+Where: `diag.rs:707-715`.
+What happens: `FailKind::Protocol` is also raised for "No supported login method"
+(`rfb/mod.rs:618`), "Unsupported security type" (`:630`), the ARD key length (`:666`), the desktop
+name (`:469`) and mid-session messages and encodings (`:959`, `:1033`).
+Scenario: a server offers only type 16. `connect` fails with `protocol`, and the automatic check
+reads a valid hello and types `[16]`, so it could report S7 `noneSupported` with the types. Instead
+it marks S6 "VNC server: failed (when you connected)" with "Restart the VNC server", and S7-S9 read
+"not checked". The wrong stage is blamed and the next step is wrong.
+Fix: use the earlier `protocol` for S6 only when this run found no failure at S6 or S7.
+
+### R-5 S4 reads "relayed" for any idle peer (should fix)
+Where: `diag.rs:439-446`, `:641-643`.
+What happens: in real `tailscale status --json`, a peer's `Relay` is its home DERP region and is set
+for nearly every peer. `CurAddr` is empty whenever there has been no recent traffic. The snapshot
+is taken before S5 (D2), so checking an idle machine (the normal case) shows "Relayed (DERP):
+slower than direct", and `unknown` ("not known yet", A2) is almost never reached. The fixtures set
+`Relay` by hand, so this doesn't show.
+Fix: also read `Active`. A peer that isn't active, with empty `CurAddr`, reads `unknown`. Show
+`relayed` only when the peer is active and `CurAddr` is empty.
+
+### R-6 S7 passes 3.3 types that `connect` refuses (nit)
+Where: `diag.rs:729` against `rfb/mod.rs:627-631`. A 3.3 server that picks 5, 19, 30 or 129 passes S7
+(`SUPPORTED`), but `connect`'s 3.3 path accepts only 1 and 2 and fails with `protocol`.
+
+### R-7 Reopening `#diag` cancels the new check (nit)
+Where: `src/diagui.ts` `openCheckDialog` (`if (dlg.open) dlg.close()`) and the `close` listener.
+The `close` event is queued, so it fires after the new check has been set, and it cancels and nulls
+that check. Today this is unreachable because `#diag` is modal, but it is fragile.
+
+### R-8 Focus after a keyboard-opened menu item (nit)
+Where: `src/main.ts` `cardMenu` item click. The menu is removed before the dialog opens, so when the
+dialog closes, focus goes back to a removed element (the body) instead of the card (UX-4).
+
+## Requirements check
+
+| Id | Met? | Evidence |
+|---|---|---|
+| FR-1 | Yes (R-3 caveat) | `main.ts` login catch, `sessionClosed`, `setPhase` gaveUp/failed, `overlay-retry` catch; `autoCheck` excludes cancelled/notResumable/unverified |
+| FR-2 | Yes | `cardMenu` "Check connection" hidden while `tabFor(t)?.connected`; block "Check again" |
+| FR-3 | Mostly (R-4, R-5) | `evaluate` `diag.rs:578-793`; `evaluate_rows` |
+| FR-4 | Partly (R-4) | `stage_of`, `earlier()`; `prior_kind_marks_stage` |
+| FR-5 | Yes | `Ts::Device`/`NoCli`; `phone_and_no_cli` |
+| FR-6 | Yes | `AddrClass`, S1 info; `outside_tailnet` |
+| FR-7 | Partly (R-3) | `diagnose_leaves_tabs`; `tryPromise` wait |
+| FR-8 | Yes, except the cap (R-1) | limits 5/3/7/5/20 s; `never_answers`, `cancel_drops_socket` |
+| FR-9 | Yes | `export_text` typed only, no server text; `report_has_no_private_values`, `export_format` |
+| NFR-1 | Yes | `probe.rs:84-97`; `bytes_sent_are_only_the_version`, `no_bytes_to_non_rfb` |
+| NFR-2 | Yes | `trust::pinned` only; `trust_state_unchanged`, `trust_readers_only` |
+| NFR-3 | Yes | one lookup, first address, one connect; `one_connection`, `status_args_fixed` |
+| NFR-4 | Yes | `Ask::validated`; `input_validated` |
+| NFR-5 | Yes | no print macros or `console.*` in new files |
+| SEC-8 | **No** (R-1) | slot released after the lookup |

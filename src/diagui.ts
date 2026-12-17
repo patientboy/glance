@@ -24,12 +24,22 @@ export type Check = {
   /** Called on every change, and once more as `done` when a run finishes. */
   changed: () => void;
   done?: () => void;
+  /** Others showing this same check (a tab that adopted the dialog's check, R-3). */
+  watchers: (() => void)[];
+  /** Adopted by a tab: closing the dialog doesn't cancel it. */
+  shared?: boolean;
 };
 
 let nextRun = 1;
 
 export function newCheck(target: Target, prior: string | null, usernameSet: boolean, changed: () => void): Check {
-  return { target, prior: dx.priorFor(prior), usernameSet, run: 0, state: "offer", stages: [], report: null, changed };
+  return { target, prior: dx.priorFor(prior), usernameSet, run: 0, state: "offer", stages: [], report: null, changed, watchers: [] };
+}
+
+/** Tells the owner and anyone else showing this check. */
+function notify(c: Check) {
+  c.changed();
+  for (const w of c.watchers) w();
 }
 
 export const isLive = (c: Check | null | undefined) => !!c && (c.state === "running" || c.state === "waiting");
@@ -42,21 +52,21 @@ export function runCheck(c: Check) {
   c.stages = new Array(9).fill(undefined);
   c.report = null;
   c.state = wait ? "waiting" : "running";
-  c.changed();
+  notify(c);
   const mine = () => c.run === my && c.state === "running";
   void (async () => {
     if (wait) {
       await wait.catch(() => {});
       if (c.run !== my || c.state !== "waiting") return;
       c.state = "running";
-      c.changed();
+      notify(c);
     }
     const channel = new Channel<dx.StageEvent>();
     // A late event after a cancel or a newer run is dropped (run id and state).
     channel.onmessage = (e) => {
       if (!mine() || !dx.isStageEvent(e)) return;
       c.stages[e.stage - 1] = e;
-      c.changed();
+      notify(c);
     };
     try {
       const r = await invoke<dx.Report>("diagnose", {
@@ -76,7 +86,7 @@ export function runCheck(c: Check) {
       const code = (e as { code?: unknown } | null)?.code;
       c.state = code === "busy" ? "busy" : code === "invalid" ? "invalid" : code === "cancelled" ? "cancelled" : "error";
     }
-    c.changed();
+    notify(c);
     if (c.state === "done") c.done?.();
   })();
 }
@@ -87,7 +97,7 @@ export function cancelCheck(c: Check | null | undefined, quiet = false) {
   const run = c.run;
   c.state = "cancelled";
   invoke("diagnose_cancel", { run }).catch(() => {});
-  if (!quiet) c.changed();
+  if (!quiet) notify(c);
 }
 
 // ───────── Glyphs (UX-3): inline SVG built node by node ─────────
@@ -408,9 +418,11 @@ export function initDiag(env: DialogEnv) {
   });
   $("diag-copy-btn").addEventListener("click", () => dialogCheck?.report && openCopy(dialogCheck.report.export, $("diag-copy-btn")));
   $("diag-close").addEventListener("click", () => dlg.close());
-  // Escape or Close: the run is cancelled with the dialog.
+  // Escape or Close: the run is cancelled with the dialog, unless a tab has taken it over.
+  // A close event that arrives after the dialog was opened again belongs to nothing (R-7).
   dlg.addEventListener("close", () => {
-    cancelCheck(dialogCheck, true);
+    if (dlg.open) return;
+    if (!dialogCheck?.shared) cancelCheck(dialogCheck, true);
     dialogCheck = null;
   });
 }
@@ -424,10 +436,25 @@ function syncDialog() {
   $("diag-copy-btn").classList.toggle("hidden", !(c.state === "done" && c.report));
 }
 
-/** Opens the dialog for `t` and starts at once (or after the try in flight, FR-7). */
-export function openCheckDialog(t: Target, usernameSet: boolean, waitFor: () => Promise<unknown> | undefined) {
+/** The dialog's check for this machine while it is waiting or running (one check per target, R-3). */
+export function liveDialogCheck(t: Target): Check | null {
+  const c = dialogCheck;
+  return c && isLive(c) && c.target.host === t.host && c.target.port === t.port ? c : null;
+}
+
+/**
+ * Opens the dialog for `t` and starts at once (or after the try in flight, FR-7). `returnTo`
+ * gets focus back when the dialog closes (the machine's card, UX-4). Returns the check.
+ */
+export function openCheckDialog(t: Target, usernameSet: boolean, waitFor: () => Promise<unknown> | undefined, returnTo?: HTMLElement | null): Check {
   const dlg = $("diag") as HTMLDialogElement;
-  if (dlg.open) dlg.close();
+  if (dlg.open) {
+    if (!dialogCheck?.shared) cancelCheck(dialogCheck, true);
+    dialogCheck = null;
+    dlg.close();
+  }
+  // The dialog gives focus back to what had it when it opened.
+  returnTo?.focus();
   $("diag-title").textContent = `Check connection to ${t.label}`;
   $("diag-sub").textContent = t.port === 5900 ? t.host : `${t.host}:${t.port}`;
   dialogEnv?.setIcon($("diag-icon"), t.os);
@@ -438,4 +465,5 @@ export function openCheckDialog(t: Target, usernameSet: boolean, waitFor: () => 
   dlg.showModal();
   $("diag-close").focus();
   runCheck(c);
+  return c;
 }
