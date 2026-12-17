@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { parseColor, composite, contrast, oklabDistance, checkStyle, checkSvgText, checkIconSources } from "./check-style.mjs";
+import { parseColor, composite, contrast, oklabDistance, checkStyle, checkSvgText, checkIconSources, checkNoHtml } from "./check-style.mjs";
 
 // The WI-002 token values (04-ux-review.md UX-1), enough for every pair the script checks.
 const TOKENS = `
@@ -17,6 +17,7 @@ const TOKENS = `
   --ok: #67cd87; --ok-tint: rgba(103, 205, 135, 0.14); --warn: #f2b33d; --warn-tint: rgba(242, 179, 61, 0.14);
   --err: #f67082; --err-tint: rgba(246, 112, 130, 0.14); --on-err: #0a0a0a;
   --info: #7cb8ea; --info-tint: rgba(124, 184, 234, 0.14);
+  --g0: #b0a0f2; --g1: #4fc6c6; --g2: #e19bd0; --g3: #b8c36a;
   --overlay: rgba(0, 0, 0, 0.6); --overlay-strong: rgba(0, 0, 0, 0.72); --on-overlay: #fafafa;
   --float: rgba(23, 23, 23, 0.88); --float-solid: rgba(23, 23, 23, 0.96); --shadow-color: rgba(0, 0, 0, 0.55);
   --radius: 12px;
@@ -30,6 +31,7 @@ const TOKENS = `
   --ok: #12773d; --ok-tint: rgba(18, 119, 61, 0.12); --warn: #955e00; --warn-tint: rgba(149, 94, 0, 0.12);
   --err: #c30839; --err-tint: rgba(195, 8, 57, 0.12); --on-err: #ffffff;
   --info: #2b6ea1; --info-tint: rgba(43, 110, 161, 0.12);
+  --g0: #6a4fb0; --g1: #087a7f; --g2: #95407f; --g3: #61660f;
   --overlay: rgba(0, 0, 0, 0.35); --float: rgba(255, 255, 255, 0.94); --float-solid: rgba(255, 255, 255, 0.97);
   --shadow-color: rgba(0, 0, 0, 0.12);
 }
@@ -173,4 +175,66 @@ test("fails on external reference in icon source", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("group tokens: contrast and distinctness enforced (WI-005 UX-08)", () => {
+  assert.deepEqual(fails(BASE), []);
+  // The mockup's first Light olive is 0.072 from Light --ok: too close (D4).
+  const olive = fails(BASE.replace("--g3: #61660f", "--g3: #5f6a12"));
+  assert.ok(olive.some((x) => x.startsWith("distinct light: --ok and --g3")), olive.join("\n"));
+  // Two groups the same hue.
+  const twin = fails(BASE.replace("--g1: #4fc6c6", "--g1: #b0a0f2"));
+  assert.ok(twin.some((x) => x.startsWith("distinct dark: --g0 and --g1")), twin.join("\n"));
+  // A pale dot on a white card fails the 3:1 marker rule.
+  const pale = fails(BASE.replace("--g2: #95407f", "--g2: #e8c4de"));
+  assert.ok(pale.some((x) => x.startsWith("contrast light: --g2 on card")), pale.join("\n"));
+  const gone = fails(BASE.replace("--g0: #6a4fb0; ", "").replace("--g0: #b0a0f2; ", ""));
+  assert.ok(gone.some((x) => x.includes("--g0") && x.includes("missing")), gone.join("\n"));
+});
+
+test("workspace modules set HTML only from ICONS (WI-005 SEC-1)", () => {
+  const file = (name, text) => [{ name, text }];
+  const ok = [
+    "icon.innerHTML = ICONS.star;",
+    "b.innerHTML = ICONS[\"more\"];",
+    "ic.innerHTML = iconFor(m.os);",
+    "el.innerHTML = \"\";",
+    "// el.innerHTML = name; is never done",
+    "x.textContent = m.name;",
+  ].join("\n");
+  assert.deepEqual(checkNoHtml(file("src/wsview.ts", ok)), []);
+  const bad = [
+    "el.innerHTML = m.name;",
+    "el.innerHTML = `<b>${g.name}</b>`;",
+    "el.innerHTML += ICONS.star;",
+    "el.innerHTML = ICONS.star + m.name;",
+    "el.outerHTML = x;",
+    "list.insertAdjacentHTML(\"beforeend\", row);",
+    "document.write(q);",
+    "range.createContextualFragment(html);",
+    "new DOMParser().parseFromString(s, \"text/html\");",
+    "el.innerHTML = ICONS[kind];",
+    "el.setHTMLUnsafe(s);",
+    "Document.parseHTMLUnsafe(s);",
+    "el[\"innerHTML\"] = s;",
+    "const k = \"inner\" + \"HTML\";",
+  ];
+  for (const name of ["src/machines.ts", "src/wsview.ts", "src/wsmenu.ts", "src/main.ts", "src/settings.ts"]) {
+    const f = checkNoHtml(file(name, bad.join("\n")));
+    assert.equal(f.length, bad.length, f.join("\n"));
+  }
+  // main.ts's fixed markup passes only as listed, with its reason (C-1).
+  assert.deepEqual(
+    checkNoHtml(file("src/main.ts", [
+      "  $(\"login-icon\").innerHTML = iconFor(t.os ?? \"macos\");",
+      "  setIcon: (e, os) => (e.innerHTML = iconFor(os ?? \"macos\")),",
+      "  $(\"shortcuts-body\").innerHTML = html;",
+    ].join("\n"))),
+    [],
+  );
+  assert.equal(checkNoHtml(file("src/settings.ts", "$(\"shortcuts-body\").innerHTML = html;")).length, 1);
+  // Files outside the list are not this rule's business.
+  assert.deepEqual(checkNoHtml(file("src/diagui.ts", bad.join("\n"))), []);
+  // And the gate runs it.
+  assert.ok(checkStyle(BASE, file("src/wsmenu.ts", "b.innerHTML = label;")).failures.some((x) => x.startsWith("html: src/wsmenu.ts:1")));
 });

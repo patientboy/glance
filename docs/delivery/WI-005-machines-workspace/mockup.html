@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glance machines workspace: mockup (WI-005)</title>
+<style>
+/* Tokens copied from src/style.css (WI-002 Genome palette). --g0..--g3 are proposed UX-08 group colours (approximate, to be contrast-checked). */
+:root{--bg:#0a0a0a;--panel:#171717;--card:#171717;--card-hover:#262626;--field:#262626;--raised:#404040;--border:rgba(255,255,255,.1);--border-strong:rgba(255,255,255,.16);--tint:rgba(255,255,255,.06);--tint-strong:rgba(255,255,255,.1);--text:#fafafa;--body:#d4d4d4;--muted:#a1a1a1;--faint:#525252;--offline:#737373;--primary:#e5e5e5;--primary-text:#171717;--accent:#fa3603;--ok:#67cd87;--ok-tint:rgba(103,205,135,.14);--warn:#f2b33d;--warn-tint:rgba(242,179,61,.14);--err:#f67082;--err-tint:rgba(246,112,130,.14);--on-err:#0a0a0a;--info:#7cb8ea;--overlay:rgba(0,0,0,.6);--float-solid:rgba(23,23,23,.96);--shadow-color:rgba(0,0,0,.55);--radius:12px;--g0:#b0a0f2;--g1:#4fc6c6;--g2:#e19bd0;--g3:#b8c36a;color-scheme:dark;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-size:14px;color:var(--text);background:var(--bg)}
+:root[data-theme="light"]{--bg:#fff;--panel:#fff;--card:#fff;--card-hover:#f3f3f3;--field:#f3f3f3;--raised:#fff;--border:#dedede;--border-strong:rgba(0,0,0,.18);--tint:rgba(0,0,0,.04);--tint-strong:rgba(0,0,0,.07);--text:#161616;--body:#2e2e2e;--muted:#555;--faint:#b5b5b5;--offline:#8f8f8f;--primary:#000;--primary-text:#fff;--ok:#12773d;--ok-tint:rgba(18,119,61,.12);--warn:#955e00;--warn-tint:rgba(149,94,0,.12);--err:#c30839;--err-tint:rgba(195,8,57,.12);--on-err:#fff;--info:#2b6ea1;--overlay:rgba(0,0,0,.35);--float-solid:rgba(255,255,255,.97);--shadow-color:rgba(0,0,0,.12);--g0:#6a4fb0;--g1:#087a7f;--g2:#95407f;--g3:#5f6a12;color-scheme:light}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center;background:var(--bg)}
+body.phone{background:var(--card-hover)}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.hidden{display:none!important}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+.muted{color:var(--muted)}
+.mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:12px}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.menu :focus-visible,#tabbar :focus-visible,#side :focus-visible,.row:focus-visible{outline-offset:-2px}
+#app{position:relative;width:100vw;height:100vh;display:flex;flex-direction:column;background:var(--bg);overflow:hidden}
+.phone #app{width:375px;height:min(812px,calc(100vh - 24px));border:1px solid var(--border-strong);border-radius:24px}
+/* Tab strip (unchanged, UX-05 later) */
+#tabbar{display:flex;align-items:center;gap:4px;height:38px;padding-left:8px;background:var(--panel);border-bottom:1px solid var(--border)}
+.tab{display:flex;align-items:center;gap:7px;height:28px;padding:0 12px;border:0;border-radius:8px;background:var(--tint);color:var(--body);font-size:13px}
+.tab:hover{background:var(--tint-strong)}
+.tab svg{width:15px;height:15px;color:var(--muted)}
+.tab .w{color:var(--warn)}
+.tab-new{width:28px;height:28px;display:grid;place-items:center;border:0;border-radius:8px;background:var(--tint-strong);color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
+.fill{flex:1}
+.win{display:flex;height:100%}
+.win-btn{width:46px;height:100%;display:grid;place-items:center;border:0;background:transparent;color:var(--muted)}
+.win-btn svg{width:11px;height:11px}
+.win-btn:hover{background:var(--tint-strong);color:var(--text)}
+.win-btn.close:hover{background:var(--err);color:var(--on-err)}
+/* Top bar */
+.topbar{display:flex;align-items:center;gap:12px;height:56px;padding:0 0 0 20px;border-bottom:1px solid var(--border);background:var(--panel);flex:none}
+.brand{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:650;min-width:196px}
+.search{flex:1;max-width:480px;margin:0 auto;position:relative;display:flex;align-items:center}
+.search>svg{position:absolute;left:11px;width:16px;height:16px;color:var(--muted)}
+.search kbd{position:absolute;right:9px;font:11px "Cascadia Mono",Consolas,monospace;color:var(--muted);border:1px solid var(--border-strong);border-radius:4px;padding:0 5px}
+input,select{font:inherit;color:var(--text);height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--border-strong);background:var(--field)}
+.search input{width:100%;padding-left:34px}
+select{height:32px;padding:0 8px}
+.icon-btn{display:grid;place-items:center;width:36px;height:36px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--muted)}
+.icon-btn:hover,.icon-btn[aria-expanded=true]{background:var(--card-hover);color:var(--text)}
+.topbar>.icon-btn{margin-right:12px}
+.topbar .win{height:56px;margin-left:-12px}
+.btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--border-strong);background:var(--card);display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{background:var(--card-hover)}
+.btn svg{width:16px;height:16px}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-text);font-weight:600}
+.btn.danger{background:var(--err);border-color:var(--err);color:var(--on-err)}
+.link{border:0;background:none;padding:0;color:var(--text);text-decoration:underline;text-underline-offset:2px;font-size:13px}
+.banner{display:flex;align-items:center;gap:10px;padding:9px 20px;background:var(--warn-tint);color:var(--text);font-size:13px;border-bottom:1px solid var(--border)}
+.banner svg{color:var(--warn)}
+/* Workspace */
+.ws{flex:1;display:flex;min-height:0}
+#side{width:216px;flex:none;border-right:1px solid var(--border);background:var(--panel);overflow-y:auto;padding:10px 8px 20px}
+.eyebrow{display:flex;align-items:center;justify-content:space-between;height:30px;margin-top:12px;padding:0 4px 0 10px;font:11px "Cascadia Mono",Consolas,monospace;text-transform:uppercase;letter-spacing:.14em;color:var(--muted)}
+.eyebrow small{text-transform:none;letter-spacing:0}
+.scw{position:relative}
+.sc{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--body);text-align:left}
+.sc:hover{background:var(--tint)}
+.sc[aria-current=true]{background:var(--tint-strong);color:var(--text);font-weight:600}
+.sc svg{width:16px;height:16px;color:var(--muted)}
+.sc .lb{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.n{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;font-weight:400}
+.gdot{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
+.sc .gdot{margin:0 3px}
+.gm{position:absolute;right:4px;top:4px;visibility:hidden}
+.scw:hover .gm,.gm[aria-expanded=true]{visibility:visible}
+.scw:hover .n{visibility:hidden}
+.hint{margin:4px 10px;font-size:12px;color:var(--muted)}
+.ib{width:28px;height:28px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--muted);padding:0}
+.ib svg{width:16px;height:16px}
+.ib:hover,.ib[aria-expanded=true]{background:var(--tint-strong);color:var(--text)}
+.ib.sm{width:24px;height:24px}
+.ib.sm svg{width:14px;height:14px;stroke-width:2.4}
+.pane{flex:1;min-width:0;display:flex;flex-direction:column}
+.tb{display:flex;align-items:center;gap:8px;padding:16px 20px 10px}
+.tb h2{margin:0;font-size:15px;font-weight:600;white-space:nowrap}
+.tb .n{font-size:13px;margin-right:auto}
+.tb label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.seg{display:flex;padding:2px;border-radius:8px;background:var(--field);border:1px solid var(--border-strong)}
+.seg button{min-width:30px;height:26px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--muted);display:grid;place-items:center}
+.seg button svg{width:16px;height:16px}
+.seg button[aria-pressed=true]{background:var(--raised);color:var(--text);box-shadow:0 1px 3px var(--shadow-color)}
+#scope-btn{display:none;font-weight:600}
+#filt-btn{display:none;position:relative}
+.badge{position:absolute;top:4px;right:4px;min-width:16px;height:16px;border-radius:8px;background:var(--primary);color:var(--primary-text);font-size:10px;font-weight:700;display:grid;place-items:center}
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 20px 12px}
+.chip{height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--border-strong);background:transparent;color:var(--body);font-size:12px;display:inline-flex;align-items:center;gap:5px}
+.chip:hover{background:var(--tint)}
+.chip[aria-pressed=true]{background:var(--primary);border-color:var(--primary);color:var(--primary-text)}
+.chip svg{width:12px;height:12px;stroke-width:2.6;display:none}
+.chip[aria-pressed=true] svg{display:block}
+.vsep{width:1px;height:16px;background:var(--border-strong);margin:0 4px}
+#list{flex:1;overflow-y:auto;padding:2px 20px 28px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.item{cursor:pointer}
+.card{position:relative;display:grid;grid-template-columns:40px 1fr;gap:1px 12px;align-items:center;padding:12px;border-radius:var(--radius);border:1px solid var(--border);background:var(--card);transition:background .15s,border-color .15s}
+.card:hover{background:var(--card-hover);border-color:var(--border-strong)}
+.ic{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:var(--tint);color:var(--muted)}
+.card .ic{grid-row:span 2}
+.ic svg{width:20px;height:20px}
+.name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .name{padding-right:58px}
+.sub{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tags{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:9px;min-height:20px}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--body);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--offline);flex:none}
+.st.on .dot{background:var(--ok);box-shadow:0 0 0 3px var(--ok-tint)}
+.st.chk .dot{background:transparent;border:1.5px solid var(--ok)}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;height:20px;padding:0 8px;border-radius:999px;background:var(--tint);color:var(--muted);border:0;white-space:nowrap}
+.tag svg{width:12px;height:12px;stroke-width:2.4}
+.tag.ok{background:var(--ok-tint);color:var(--ok)}
+.tag.warn{background:var(--warn-tint);color:var(--warn)}
+.tag.dim{background:transparent;border:1px solid var(--border)}
+.tag.wake{background:var(--tint-strong);color:var(--text)}
+.tag.wake:hover{background:var(--field)}
+.gp{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--body);white-space:nowrap}
+.gp .gdot{width:8px;height:8px;border-radius:2px}
+.tg{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--muted);white-space:nowrap}
+.tg svg{width:12px;height:12px;stroke-width:2.4}
+.acts{position:absolute;top:8px;right:8px;display:flex;gap:2px}
+.star svg{stroke-width:1.8}
+.star.on{color:var(--text)}
+.star.on svg{fill:currentColor}
+.card .star:not(.on){opacity:0}
+.card:hover .star,.card:focus-within .star,.card:focus .star{opacity:1}
+.off .ic,.off .name,.off .sub,.off .c-ad,.off .c-os{opacity:.55}
+.empty{margin-top:8px;padding:28px;border-radius:var(--radius);border:1px dashed var(--border-strong);color:var(--muted);text-align:center}
+.empty h3{margin:0 0 6px;color:var(--text);font-size:15px}
+.empty p{margin:0 0 14px}
+.empty .ic{margin:0 auto 12px;width:48px;height:48px}
+.empty .btn+.btn{margin-left:8px}
+/* List view */
+.rows{display:flex;flex-direction:column}
+.row{display:grid;grid-template-columns:28px 136px minmax(170px,1.4fr) 124px 72px minmax(110px,1fr) 84px 28px;gap:10px;align-items:center;min-height:44px;padding:0 6px;border-bottom:1px solid var(--border);border-radius:6px}
+.row:not(.hdr):hover{background:var(--tint)}
+.row.hdr{min-height:30px;font:11px "Cascadia Mono",Consolas,monospace;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);cursor:default}
+.c-nm{display:flex;align-items:center;gap:10px;min-width:0}
+.row .ic{width:28px;height:28px;border-radius:7px}
+.row .ic svg{width:16px;height:16px}
+.c-ad,.c-os,.c-used{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-gp{display:flex;gap:8px;overflow:hidden}
+.ph-ad{display:none}
+@media (max-width:1100px){.row{grid-template-columns:28px 128px minmax(120px,1fr) 118px 84px 28px}.c-os,.c-gp{display:none}}
+@media (max-width:900px){.row{grid-template-columns:28px 128px minmax(120px,1fr) 118px 28px}.c-used{display:none}}
+/* Menus (as built, plus groups, checks, submenu) */
+.menu{position:fixed;z-index:60;min-width:210px;padding:5px;border-radius:10px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 12px 40px var(--shadow-color);animation:pop .12s ease-out}
+.menu-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:6px;background:transparent;color:var(--text);text-align:left;white-space:nowrap}
+.menu-item:hover,.menu-item:focus{background:var(--tint-strong);outline-offset:-2px}
+.menu-item.def{font-weight:600}
+.menu-item.danger{color:var(--err)}
+.menu-item .mk{width:16px;display:none;place-items:center}
+.menu.has-mk .mk{display:grid}
+.menu-item .mk svg{width:14px;height:14px;stroke-width:2.4}
+.menu-item .kk{margin-left:auto;padding-left:18px;color:var(--muted);font-size:12px}
+.menu-item>svg{margin-left:auto;width:14px;height:14px;color:var(--muted)}
+.menu-sep{height:1px;background:var(--border);margin:5px 4px}
+@keyframes pop{from{opacity:0;transform:scale(.97)}}
+/* Dialog, toast, sheet */
+dialog{width:420px;max-width:calc(100vw - 32px);padding:24px;border-radius:16px;border:1px solid var(--border-strong);background:var(--panel);color:var(--text);box-shadow:0 24px 80px var(--shadow-color)}
+dialog::backdrop{background:var(--overlay);backdrop-filter:blur(4px)}
+dialog h3{margin:0 0 6px;font-size:16px}
+dialog p{margin:0 0 16px;line-height:1.45}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.field>span{font-size:12px;color:var(--muted)}
+.dlg-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+.dlg-actions .btn{height:36px;padding:0 16px}
+.sett .eyebrow{margin:14px 0 4px;padding:0}
+.srow{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px}
+kbd.k{font:12px "Cascadia Mono",Consolas,monospace;border:1px solid var(--border-strong);border-radius:4px;padding:1px 5px;color:var(--body)}
+#toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:70;max-width:calc(100% - 32px);padding:10px 16px;border-radius:10px;background:var(--float-solid);border:1px solid var(--border-strong);box-shadow:0 12px 40px var(--shadow-color);font-size:13px}
+.scrim{position:absolute;inset:0;background:var(--overlay);z-index:50}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:51;padding:18px 16px 22px;background:var(--panel);border-top:1px solid var(--border-strong);border-radius:16px 16px 0 0;box-shadow:0 -12px 40px var(--shadow-color)}
+.sheet h3{margin:0 0 4px;font-size:15px}
+.sheet .eyebrow{padding:0;margin-top:10px}
+.sheet .chips{padding:0}
+.sheet .chip{height:40px;padding:0 14px;font-size:13px}
+.sheet select{width:100%;height:44px}
+.sheet .dlg-actions{margin-top:18px}
+.sheet .dlg-actions .btn{height:44px}
+/* Phone (375 px): .mobile as in the app */
+.mobile .topbar{height:56px;padding:0 4px 0 12px;gap:8px}
+.mobile .brand{min-width:0}
+.mobile .brand span,.mobile .search kbd,.mobile #side,.mobile #tabbar,.mobile .topbar .win,.mobile #chips,.mobile .tb h2,.mobile .tb label,.mobile #add-btn span{display:none}
+.mobile .topbar>.icon-btn{width:44px;height:44px;margin:0}
+.mobile .search input{height:40px}
+.mobile .tb{padding:10px 12px 8px;gap:6px}
+.mobile #scope-btn,.mobile #filt-btn{display:inline-flex}
+.mobile #scope-btn{height:44px;padding:0 10px;border:0;background:transparent;font-size:15px;margin-left:-8px}
+.mobile #scope-btn .n{margin:0 0 0 4px}
+.mobile #tb-count{display:none}
+.mobile #filt-btn{margin-left:auto}
+.mobile #filt-btn,.mobile #add-btn{width:44px;height:44px;padding:0;justify-content:center}
+.mobile .seg button{min-width:44px;height:38px}
+.mobile #list{padding:0 12px 24px}
+.mobile .row.hdr{display:none}
+.mobile .row{grid-template-columns:1fr 44px 44px;grid-template-areas:"nm star more" "st star more";gap:2px 10px;min-height:64px;padding:8px 0 8px 4px}
+.mobile .c-nm{grid-area:nm}
+.mobile .c-st{grid-area:st;margin-top:-10px;display:flex;gap:6px;min-width:0;overflow:hidden}
+.mobile .c-star{grid-area:star}
+.mobile .c-more{grid-area:more}
+.mobile .row .ic{width:36px;height:36px}.mobile .c-st{padding-left:46px}
+.mobile .c-ad,.mobile .c-os,.mobile .c-gp,.mobile .c-used{display:none}
+.mobile .ph-ad{display:inline;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mobile .ib{width:44px;height:44px}
+.mobile .card .star{opacity:1}
+.mobile .menu-item{min-height:44px}
+.mobile .empty .btn{height:44px;margin:4px}
+/* Mockup chrome (not part of the design) */
+#mk-label{position:fixed;left:12px;bottom:12px;z-index:90;padding:4px 10px;border-radius:6px;border:1px dashed var(--muted);background:var(--panel);color:var(--muted);font-size:12px;font-weight:600}
+#mk{position:fixed;right:12px;bottom:12px;z-index:90;display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:10px;border:1px dashed var(--muted);background:var(--panel);font-size:12px;box-shadow:0 8px 30px var(--shadow-color)}
+#mk .r{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#mk .seg button{font-size:12px;min-width:0}
+@media (prefers-reduced-motion:reduce){.menu,dialog{animation:none}.card{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="tabbar">
+    <button class="tab" data-tab="studio-mac" title="studio-mac: connected"></button>
+    <button class="tab" data-tab="lab-pc" title="lab-pc: reconnecting"></button>
+    <button class="tab" data-tab="build-box" title="build-box: check before reconnecting"></button>
+    <button class="tab-new" title="Connect to another machine (Ctrl+Alt+Shift+T)" aria-label="Machines (showing)"></button>
+    <div class="fill"></div>
+    <div class="win" data-win></div>
+  </div>
+  <header class="topbar">
+    <div class="brand"><svg viewBox="100 100 824 824" width="26" height="26" style="width:26px;height:26px;stroke:none" aria-hidden="true"><rect x="100" y="100" width="824" height="824" rx="184" fill="#0a0a0a"/><rect x="104" y="104" width="816" height="816" rx="180" fill="none" stroke="#2e2e2e" stroke-width="8"/><rect x="212" y="244" width="600" height="420" rx="72" fill="none" stroke="#fff" stroke-width="72"/><rect x="392" y="752" width="240" height="64" rx="32" fill="#fff"/><circle cx="700" cy="556" r="52" fill="#fa3603"/></svg><span>Glance</span></div>
+    <label class="search"><span class="sr-only">Search machines</span><span id="s-ic"></span><input id="search" placeholder="Search machines" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
+    <button class="icon-btn" id="appmenu" aria-haspopup="menu" aria-label="Glance menu" title="Glance menu"></button>
+    <div class="win" data-win id="top-win"></div>
+  </header>
+  <div id="banner" class="banner hidden"><span id="b-ic"></span><span>Tailscale isn't running on this computer, so your tailnet can't be listed. Machines added by address still work.</span><button class="link" data-act="guide">Open the setup guide</button></div>
+  <div class="ws">
+    <nav id="side" aria-label="Machine lists"></nav>
+    <main class="pane">
+      <div class="tb">
+        <button class="btn" id="scope-btn" aria-haspopup="menu"></button>
+        <h2 id="tb-title"></h2><span class="n" id="tb-count"></span>
+        <button class="btn" id="filt-btn" aria-label="Filter and sort"></button>
+        <label>Sort <select id="sort"><option value="smart">Smart</option><option value="name">Name</option><option value="used">Last used</option><option value="status">Status</option></select></label>
+        <div class="seg" role="group" aria-label="View"><button id="v-grid" aria-label="Grid" title="Grid"></button><button id="v-list" aria-label="List" title="List"></button></div>
+        <button class="btn" id="add-btn" aria-label="Add machine"></button>
+      </div>
+      <div class="chips" id="chips" role="group" aria-label="Filters"></div>
+      <div id="list"></div>
+    </main>
+  </div>
+  <div id="toast" class="hidden"></div>
+</div>
+<div id="live" class="sr-only" role="status" aria-live="polite"></div>
+<dialog id="dlg"><form method="dialog" id="dlg-f"></form></dialog>
+<div id="mk-label">Mockup — not the app</div>
+<div id="mk" role="region" aria-label="Mockup controls">
+  <b>Mockup controls</b>
+  <div class="r"><span>Theme</span><div class="seg" data-mk="theme"><button data-v="dark" aria-pressed="true">Dark</button><button data-v="light" aria-pressed="false">Light</button></div></div>
+  <div class="r"><span>Width</span><div class="seg" data-mk="phone"><button data-v="0" aria-pressed="true">Desktop</button><button data-v="1" aria-pressed="false">Phone 375</button></div></div>
+  <div class="r"><span>State</span><select id="mk-state"><option value="normal">Normal</option><option value="offline">All offline</option><option value="tsoff">Tailscale not running</option><option value="empty">No machines</option></select></div>
+</div>
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const sv=(p,w=2,vb=24)=>`<svg viewBox="0 0 ${vb} ${vb}" aria-hidden="true" stroke-width="${w}">${p}</svg>`;
+// Icons: laptop..warn, search, refresh, gear, plus and window glyphs copied from index.html / src/main.ts; the rest drawn for this mockup in the same style.
+const I={
+laptop:sv('<rect x="4" y="4.5" width="16" height="11" rx="2"/><line x1="2" y1="19.5" x2="22" y2="19.5"/>'),
+desktop:sv('<rect x="3" y="4" width="18" height="12" rx="2"/><line x1="12" y1="16" x2="12" y2="20"/><line x1="8" y1="20" x2="16" y2="20"/>'),
+server:sv('<rect x="4" y="3.5" width="16" height="7.5" rx="2"/><rect x="4" y="13" width="16" height="7.5" rx="2"/><path d="M8 7.25h.01M8 16.75h.01"/>'),
+phone:sv('<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 18h.01"/>'),
+sync:sv('<path d="M19.5 10.5A7.5 7.5 0 0 0 6.2 6.8L4.5 8.5"/><path d="M4.5 4v4.5H9"/><path d="M4.5 13.5a7.5 7.5 0 0 0 13.3 3.7l1.7-1.7"/><path d="M19.5 20v-4.5H15"/>'),
+warn:sv('<path d="M10.9 4.91Q12 3 13.1 4.91L20.4 17.59Q21.5 19.5 19.3 19.5L4.7 19.5Q2.5 19.5 3.6 17.59Z"/><line x1="12" y1="9.5" x2="12" y2="13"/><path d="M12 16.5h.01"/>'),
+search:sv('<circle cx="10.5" cy="10.5" r="7"/><line x1="15.5" y1="15.5" x2="21" y2="21"/>'),
+plus:sv('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'),
+x:sv('<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>'),
+star:sv('<path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8Z"/>'),
+more:sv('<path d="M5.5 12h.01M12 12h.01M18.5 12h.01"/>',3),
+menu:sv('<line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>'),
+grid:sv('<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'),
+list:sv('<line x1="9" y1="6.5" x2="20" y2="6.5"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="17.5" x2="20" y2="17.5"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/>'),
+all:sv('<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="3.5" y1="14.5" x2="20.5" y2="14.5"/>'),
+clock:sv('<circle cx="12" cy="12" r="8.5"/><polyline points="12,7.5 12,12 15,14"/>'),
+online:sv('<circle cx="12" cy="12" r="3"/><path d="M6.3 17.7a8 8 0 0 1 0-11.4M17.7 6.3a8 8 0 0 1 0 11.4"/>'),
+tag:sv('<path d="M3.5 4.5v7.1l8.9 8.9 8.1-8.1-8.9-8.9H4.5a1 1 0 0 0-1 1Z"/><path d="M8 8h.01"/>'),
+check:sv('<polyline points="5,12.5 10,17 19,7"/>'),
+chev:sv('<polyline points="9,6 15,12 9,18"/>'),
+down:sv('<polyline points="6,9 12,15 18,9"/>'),
+filter:sv('<line x1="4" y1="7" x2="20" y2="7"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="17" x2="14" y2="17"/>'),
+min:sv('<line x1="1.5" y1="6.5" x2="10.5" y2="6.5"/>',1.1,12),
+max:sv('<rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/>',1.1,12),
+close:sv('<line x1="2" y1="2" x2="10" y2="10"/><line x1="10" y1="2" x2="2" y2="10"/>',1.1,12)};
+
+// Invented machines. Tailnet peers use 100.64.0.x; manual addresses use 192.0.2.x (documentation range) or a 100.64 address typed by hand.
+const M=[
+{id:1,name:'studio-mac',os:'macOS',addr:'100.64.0.11',on:1,vnc:'yes',fav:1,groups:['g2'],used:12,tab:'open'},
+{id:2,name:'lab-pc',os:'Windows',addr:'100.64.0.23',on:1,vnc:'yes',groups:['g1'],used:45,tab:'reconnecting'},
+{id:3,name:'nas',os:'Linux',addr:'100.64.0.5',on:1,vnc:'no',groups:['g2'],tags:['server']},
+{id:4,name:'pi-kitchen',os:'Linux',addr:'100.64.0.42',on:1,vnc:'yes',fav:1,groups:['g2'],tags:['kiosk'],used:180},
+{id:5,name:'build-box',os:'Linux',addr:'100.64.0.17',on:1,vnc:'yes',groups:['g1'],tags:['server','ci'],used:300,tab:'check'},
+{id:6,name:'mini-office',os:'macOS',addr:'100.64.0.31',on:0,groups:['g3'],used:1500},
+{id:7,name:'travel-air',os:'macOS',addr:'100.64.0.36',on:0,used:4400},
+{id:8,name:'media-pc',os:'Windows',addr:'100.64.0.52',on:1,vnc:'yes',groups:['g2'],tags:['media'],used:2900},
+{id:9,name:'dev-vm',os:'Linux',addr:'100.64.0.60',on:1,vnc:'checking',groups:['g1'],tags:['server'],used:600},
+{id:10,name:'win-test',os:'Windows',addr:'100.64.0.64',on:1,vnc:'yes',groups:['g1','g3'],used:9000},
+{id:11,name:'pixel-7',os:'Android',addr:'100.64.0.70',on:1,vnc:'no'},
+{id:12,name:'garage-pc',manual:1,addr:'192.0.2.24',on:1,vnc:'yes',fav:1,used:90},
+{id:13,name:'shop-display',manual:1,addr:'192.0.2.51:5901',on:0,groups:['g3'],used:20000},
+{id:14,name:'old-laptop',manual:1,addr:'100.64.10.7',on:1,vnc:'yes',groups:['g1']},
+{id:15,name:'frame-tv',manual:1,addr:'192.0.2.80',on:1,vnc:'yes',used:2000}];
+M.forEach(m=>{m.groups=m.groups||[];m.tags=m.tags||[]});
+let G=[{id:'g1',name:'Lab',c:0},{id:'g2',name:'Home',c:1},{id:'g3',name:'Work',c:2}],gseq=4,mseq=20;
+const st={scope:'all',q:'',stat:'',os:new Set(),sort:'smart',viewD:'grid',viewP:'list',mode:'normal',phone:false,fid:null};
+const view=()=>st.phone?st.viewP:st.viewD;
+const isOn=m=>st.mode==='offline'?0:m.on;
+const tabOf=m=>st.mode==='normal'&&!st.phone?m.tab:null;
+const base=()=>st.mode==='empty'?[]:M.filter(m=>m.manual||!(st.phone||st.mode==='tsoff'));
+const recentOf=b=>b.filter(m=>m.used!=null).sort((a,c)=>a.used-c.used).slice(0,8);
+const osCat=m=>!m.manual&&['macOS','Windows','Linux'].includes(m.os)?m.os:'Other';
+const gById=id=>G.find(g=>g.id===id);
+const byId=id=>M.find(m=>m.id==id);
+function inScope(m,sc,rec){
+  if(sc==='all')return 1;if(sc==='fav')return m.fav;if(sc==='recent')return rec.includes(m);if(sc==='online')return isOn(m);
+  if(sc.startsWith('g:'))return m.groups.includes(sc.slice(2));return m.tags.includes(sc.slice(2));}
+const rank=m=>!isOn(m)?2:m.vnc==='yes'?0:1;
+function stat(m){if(!isOn(m))return[m.manual?'Not answering':'Offline',''];if(m.vnc==='checking')return['Checking…','chk'];if(m.vnc==='no')return['No screen sharing','on'];return['Screen sharing','on'];}
+const ago=u=>u==null?'Never':u<1?'Just now':u<60?`${Math.round(u)} min ago`:u<1440?`${Math.round(u/60)} h ago`:u<2880?'Yesterday':`${Math.round(u/1440)} days ago`;
+const osIcon=m=>m.manual?I.desktop:m.os==='macOS'?I.laptop:m.os==='Windows'?I.desktop:/Android|iOS/.test(m.os)?I.phone:I.server;
+const hay=m=>[m.name,m.addr,m.manual?'address':m.name+'.example-net.ts.net',m.os||'',...m.tags,...m.groups.map(id=>gById(id)?.name||'')].join(' ').toLowerCase();
+const byName=(a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'});
+function scopeName(sc,short){if(sc==='all')return short?'All':'All machines';if(sc==='fav')return'Favorites';if(sc==='recent')return'Recent';if(sc==='online')return'Online';if(sc.startsWith('g:'))return gById(sc.slice(2))?.name||'';return(short?'':'Tag: ')+sc.slice(2);}
+function compute(){
+  const b=base(),rec=recentOf(b);
+  if(st.scope.startsWith('g:')&&!gById(st.scope.slice(2))||st.scope.startsWith('t:')&&!b.some(m=>m.tags.includes(st.scope.slice(2))))st.scope='all';
+  const scoped=b.filter(m=>inScope(m,st.scope,rec));let v=scoped;
+  if(st.stat==='online')v=v.filter(isOn);if(st.stat==='vnc')v=v.filter(m=>isOn(m)&&m.vnc==='yes');
+  if(st.os.size)v=v.filter(m=>st.os.has(osCat(m)));
+  const q=st.q.trim().toLowerCase();if(q)v=v.filter(m=>hay(m).includes(q));
+  v=[...v];
+  if(st.sort==='name')v.sort(byName);
+  else if(st.sort==='used'||st.sort==='smart'&&st.scope==='recent')v.sort((a,c)=>(a.used??1e9)-(c.used??1e9)||byName(a,c));
+  else if(st.sort==='status')v.sort((a,c)=>rank(a)-rank(c)||byName(a,c));
+  else v.sort((a,c)=>(c.fav?1:0)-(a.fav?1:0)||rank(a)-rank(c)||byName(a,c));
+  return{b,rec,scoped,v};}
+
+/* ---------- rendering ---------- */
+function statusHTML(m){const[w,c]=stat(m);return`<span class="st ${c}"><i class="dot"></i>${w}</span>`;}
+function badgeHTML(m){const t=tabOf(m);if(t==='open')return`<span class="tag ok">Open</span>`;if(t==='reconnecting')return`<span class="tag">${I.sync}Reconnecting</span>`;if(t==='check')return`<span class="tag warn">${I.warn}Needs a check</span>`;return'';}
+const gpHTML=m=>m.groups.map(id=>{const g=gById(id);return g?`<span class="gp"><i class="gdot" style="background:var(--g${g.c%4})"></i>${esc(g.name)}</span>`:''}).join('')+m.tags.map(t=>`<span class="tg" title="Tailscale tag">${I.tag}${esc(t)}</span>`).join('');
+const starHTML=m=>`<button class="ib star${m.fav?' on':''}" tabindex="-1" data-act="fav" aria-pressed="${!!m.fav}" aria-label="Favorite ${esc(m.name)}" title="${m.fav?'Remove from Favorites':'Add to Favorites'}">${I.star}</button>`;
+const moreHTML=m=>`<button class="ib more" tabindex="-1" data-act="menu" aria-haspopup="menu" aria-label="More for ${esc(m.name)}" title="More (Shift+F10)">${I.more}</button>`;
+const tabWord={open:'open in a tab',reconnecting:'reconnecting',check:'needs a check'};
+function itemAttrs(m,cls){const off=!isOn(m),t=tabOf(m);
+  return`class="item ${cls}${off?' off':''}" role="listitem" tabindex="${m.id===st.fid?0:-1}" data-id="${m.id}" aria-label="${esc(`${m.name}, ${m.manual?'added by address':m.os}, ${stat(m)[0]}${t?', '+tabWord[t]:''}${m.fav?', favorite':''}`)}"`;}
+function card(m){const off=!isOn(m);
+  return`<div ${itemAttrs(m,'card')}><span class="ic">${osIcon(m)}</span><span class="name">${esc(m.name)}</span><span class="sub"><span class="mono">${esc(m.addr)}</span>${m.manual?'':' · '+m.os}</span>
+<div class="tags">${statusHTML(m)}${badgeHTML(m)}${m.manual?'<span class="tag dim">Address</span>':''}${off&&!m.manual?'<button class="tag wake" tabindex="-1" data-act="wake">Wake</button>':''}${gpHTML(m)}</div>
+<div class="acts">${starHTML(m)}${moreHTML(m)}</div></div>`;}
+function row(m){
+  return`<div ${itemAttrs(m,'row')}><span class="c-star">${starHTML(m)}</span><span class="c-st">${statusHTML(m)}<span class="ph-ad">· ${esc(m.addr)}</span></span><span class="c-nm"><span class="ic">${osIcon(m)}</span><span class="name">${esc(m.name)}</span>${badgeHTML(m)}${m.manual?'<span class="tag dim">Address</span>':''}</span><span class="c-ad mono">${esc(m.addr)}</span><span class="c-os">${m.manual?'—':m.os}</span><span class="c-gp">${gpHTML(m)}</span><span class="c-used">${ago(m.used)}</span><span class="c-more">${moreHTML(m)}</span></div>`;}
+function chipsHTML(any){
+  const c=(k,l,on)=>`<button class="chip" data-chip="${k}" aria-pressed="${!!on}">${l}${any?'':I.x}</button>`;
+  let h=(any?c('stat:','Any',!st.stat):'')+c('stat:online','Online',st.stat==='online')+c('stat:vnc','Screen sharing',st.stat==='vnc');
+  h+=any?'</div><div class="eyebrow">Operating system</div><div class="chips">':'<span class="vsep"></span>';
+  h+=['macOS','Windows','Linux','Other'].map(o=>c('os:'+o,o,st.os.has(o))).join('');
+  if(!any&&(st.stat||st.os.size))h+=`<button class="link" data-chip="clear" style="margin-left:6px">Clear all</button>`;
+  return h;}
+function renderSide(b,rec){
+  const cnt=sc=>b.filter(m=>inScope(m,sc,rec)).length;
+  const btn=(sc,ic,l,extra='')=>`<div class="scw"><button class="sc" data-scope="${esc(sc)}" aria-current="${st.scope===sc}" tabindex="${st.scope===sc?0:-1}">${ic}<span class="lb">${esc(l)}</span><span class="n">${cnt(sc)}</span></button>${extra}</div>`;
+  let h=btn('all',I.all,'All')+btn('fav',I.star,'Favorites')+btn('recent',I.clock,'Recent')+btn('online',I.online,'Online');
+  h+=`<div class="eyebrow"><span>Groups</span><button class="ib sm" id="g-new" aria-label="New group" title="New group">${I.plus}</button></div>`;
+  G.forEach(g=>h+=btn('g:'+g.id,`<i class="gdot" style="background:var(--g${g.c%4})"></i>`,g.name,`<button class="ib sm gm" tabindex="-1" data-g="${g.id}" aria-haspopup="menu" aria-label="More for group ${esc(g.name)}">${I.more}</button>`));
+  if(!G.length)h+='<p class="hint">No groups yet. Use + or ⋯ › Groups on a machine.</p>';
+  const tags=[...new Set(b.flatMap(m=>m.tags))].sort();
+  if(tags.length){h+=`<div class="eyebrow" title="Read-only, from Tailscale"><span>Tags</span><small>from Tailscale</small></div>`;tags.forEach(t=>h+=btn('t:'+t,I.tag,t));}
+  $('#side').innerHTML=h;}
+function emptyHTML(c){
+  if(c.b.length===0)return st.phone
+    ?`<div class="empty"><span class="ic">${I.desktop}</span><h3>No machines yet</h3><p>Add machines by address. Glance on a phone can't list your tailnet by itself.</p><button class="btn primary" data-act="add">${I.plus}Add machine…</button></div>`
+    :`<div class="empty"><span class="ic">${I.desktop}</span><h3>No machines yet</h3><p>Add a machine by its address, or set up Tailscale to see every machine on your tailnet here.</p><button class="btn primary" data-act="add">${I.plus}Add machine…</button><button class="btn" data-act="guide">Tailscale setup guide</button></div>`;
+  if(st.q.trim())return`<div class="empty"><p>No machines match ‘${esc(st.q.trim())}’ in ${esc(scopeName(st.scope))}.</p><button class="btn" data-act="clearq">Clear search</button></div>`;
+  if(c.scoped.length&&(st.stat||st.os.size))return`<div class="empty"><p>No machines match these filters.</p><button class="btn" data-chip="clear">Clear all filters</button></div>`;
+  const s=st.scope,msg=s==='fav'?'No favorites yet. Use ⋯ › Add to Favorites, or the star on a machine.':s==='recent'?'Nothing here yet. Machines you connect to appear here, newest first.':s==='online'?'No machines are online right now. Offline machines are under All, with Wake.':`No machines in ${scopeName(s)} yet. Use ⋯ › Groups on a machine to add it.`;
+  return`<div class="empty"><p>${esc(msg)}</p></div>`;}
+let lastCount=null;
+function render(announce){
+  const c=compute(),list=$('#list'),hadList=list.contains(document.activeElement),hadSide=$('#side').contains(document.activeElement)&&document.activeElement.classList.contains('sc');
+  if(!c.v.some(m=>m.id===st.fid))st.fid=c.v[0]?.id??null;
+  renderSide(c.b,c.rec);
+  $('#tb-title').textContent=scopeName(st.scope);
+  const n=c.v.length,tot=c.scoped.length;
+  $('#tb-count').textContent=n===tot?`${n} machine${n===1?'':'s'}`:`${n} of ${tot}`;
+  $('#scope-btn').innerHTML=`${esc(scopeName(st.scope,1))}<span class="n">${n===tot?n:n+" of "+tot}</span>${I.down}`;
+  const fc=(st.stat?1:0)+st.os.size;
+  $('#filt-btn').innerHTML=I.filter+(fc?`<span class="badge">${fc}</span>`:'');
+  $('#sort').value=st.sort;
+  $('#v-grid').setAttribute('aria-pressed',view()==='grid');$('#v-list').setAttribute('aria-pressed',view()==='list');
+  $('#chips').innerHTML=chipsHTML(false);$('#chips').classList.toggle('hidden',!c.b.length);
+  if(!n)list.innerHTML=emptyHTML(c);
+  else if(view()==='grid')list.innerHTML=`<div class="grid" role="list" aria-label="${esc(scopeName(st.scope))}">${c.v.map(card).join('')}</div>`;
+  else list.innerHTML=`<div class="rows"><div class="row hdr" aria-hidden="true"><span></span><span>Status</span><span>Name</span><span>Address</span><span class="c-os">OS</span><span class="c-gp">Groups and tags</span><span class="c-used">Last used</span><span></span></div><div role="list" aria-label="${esc(scopeName(st.scope))}" style="display:contents">${c.v.map(row).join('')}</div></div>`;
+  const tabsOn=st.mode==='normal'&&!st.phone;
+  $('#tabbar').classList.toggle('hidden',!tabsOn);$('#top-win').classList.toggle('hidden',tabsOn);
+  $('#banner').classList.toggle('hidden',st.mode!=='tsoff'||st.phone);
+  if(hadList)focusItem(st.fid);
+  if(hadSide)$('#side .sc[aria-current=true]')?.focus();
+  if(announce&&n!==lastCount)live(`${n} machine${n===1?'':'s'} shown`);
+  lastCount=n;}
+function focusItem(id){const it=$(`#list .item[data-id="${id}"]`)||$('#list .item');if(!it)return;$$('#list .item').forEach(x=>x.tabIndex=-1);it.tabIndex=0;it.focus();st.fid=+it.dataset.id;}
+function live(t){const l=$('#live');l.textContent='';setTimeout(()=>l.textContent=t,30);}
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.remove('hidden');clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.add('hidden'),2800);live(t);}
+
+/* ---------- menus ---------- */
+let menus=[];
+function closeMenus(back){menus.forEach(x=>x.remove());menus=[];$$('[aria-expanded=true]').forEach(x=>x.setAttribute('aria-expanded','false'));if(back&&back.isConnected)back.focus();}
+function openMenu(anchor,items,o={}){
+  const lvl=o.lvl||0;if(!lvl)closeMenus();else menus.splice(lvl).forEach(x=>x.remove());
+  const mn=document.createElement('div');mn.className='menu';mn.setAttribute('role','menu');if(o.label)mn.setAttribute('aria-label',o.label);
+  items=items.filter(Boolean);
+  if(items.some(x=>x.chk!=null||x.dot!=null))mn.classList.add('has-mk');
+  items.forEach(x=>{
+    if(x==='-'){const s=document.createElement('div');s.className='menu-sep';s.setAttribute('role','separator');mn.append(s);return;}
+    const b=document.createElement('button');b.type='button';b.className='menu-item'+(x.def?' def':'')+(x.danger?' danger':'');b.tabIndex=-1;
+    b.setAttribute('role',x.chk!=null?'menuitemcheckbox':'menuitem');if(x.chk!=null)b.setAttribute('aria-checked',!!x.chk);if(x.sub)b.setAttribute('aria-haspopup','menu');
+    b.innerHTML=`<span class="mk">${x.chk?I.check:x.dot!=null?`<i class="gdot" style="background:var(--g${x.dot%4})"></i>`:''}</span><span>${esc(x.t)}</span>${x.k?`<span class="kk">${esc(x.k)}</span>`:''}${x.sub?I.chev:''}`;
+    b.onclick=e=>{e.stopPropagation();if(x.sub){openMenu(b,x.sub(),{lvl:lvl+1,kb:e.detail===0,back:o.back,label:x.t});return;}closeMenus(o.back);x.a&&x.a();};
+    mn.append(b);});
+  mn.addEventListener('keydown',e=>{
+    const its=$$('.menu-item',mn),i=its.indexOf(document.activeElement);let j=null;
+    if(e.key==='ArrowDown')j=(i+1)%its.length;else if(e.key==='ArrowUp')j=(i-1+its.length)%its.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=its.length-1;
+    else if(e.key==='ArrowRight'&&its[i]?.getAttribute('aria-haspopup')){its[i].click();}
+    else if(e.key==='Escape'||e.key==='ArrowLeft'&&lvl){e.preventDefault();e.stopPropagation();if(lvl){menus.splice(lvl).forEach(x=>x.remove());anchor.focus();}else closeMenus(o.back);return;}
+    else if(e.key==='Tab'){closeMenus(o.back);e.preventDefault();return;}
+    else return;
+    e.preventDefault();if(j!=null)its[j].focus();});
+  document.body.append(mn);menus.push(mn);
+  const r=anchor.getBoundingClientRect(),w=mn.offsetWidth,h=mn.offsetHeight;
+  let top=lvl?r.top-5:r.bottom+4,left=lvl?(r.right+w+4>innerWidth?r.left-w-2:r.right+2):r.right-w;
+  mn.style.top=Math.max(8,Math.min(top,innerHeight-h-8))+'px';mn.style.left=Math.max(8,Math.min(left,innerWidth-w-8))+'px';
+  if(!lvl&&anchor.hasAttribute('aria-haspopup'))anchor.setAttribute('aria-expanded','true');
+  if(o.kb||lvl)$('.menu-item',mn).focus();else mn.tabIndex=-1,mn.focus({preventScroll:true});}
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('.menu'))closeMenus();},true);
+
+function machineMenu(m,anchor,kb){
+  const c=compute(),inRec=c.rec.includes(m),t=tabOf(m);
+  const items=[
+    {t:t?'Show its tab':'Connect',def:1,k:'Enter',a:()=>connect(m)},
+    !st.phone&&{t:'Connect in a new window',k:'Ctrl+Enter',a:()=>connect(m,1)},
+    t!=='open'&&{t:'Check connection',a:()=>toast(`Mockup: the WI-004 connection check would run for ${m.name}.`)},
+    '-',
+    {t:m.fav?'Remove from Favorites':'Add to Favorites',a:()=>toggleFav(m)},
+    {t:'Groups',sub:()=>[...G.map(g=>({t:g.name,chk:m.groups.includes(g.id),a:()=>{m.groups=m.groups.includes(g.id)?m.groups.filter(x=>x!==g.id):[...m.groups,g.id];render();toast(`${m.name} ${m.groups.includes(g.id)?'added to':'removed from'} ${g.name}.`);}})),G.length&&'-',{t:'New group…',a:()=>newGroup(m)}]},
+    {t:'Rename…',a:()=>ask({title:`Rename ${m.name}`,fields:[{n:'name',l:'Name',v:m.name}],ok:'Save',onOk:v=>{if(v.name.trim())m.name=v.name.trim();render();}})},
+    {t:'Copy address',a:()=>toast(`Copied ${m.addr}.`)},
+    '-',
+    {t:isOn(m)?'Wake (if it goes to sleep)':'Wake',a:()=>wake(m)},
+    {t:'Machine settings…',a:()=>toast(`Mockup: the existing Machine settings dialog for ${m.name} would open.`)},
+    inRec&&{t:'Clear from Recent',a:()=>{m.used=null;render(1);toast(`${m.name} cleared from Recent.`);}},
+    m.manual&&{t:'Remove machine…',danger:1,a:()=>ask({title:`Remove ${m.name}?`,text:`It leaves your machine list. Its name, username and settings stay on this device, so adding ${m.addr} again brings them back.`,ok:'Remove',danger:1,safe:1,onOk:()=>{M.splice(M.indexOf(m),1);render(1);toast(`Removed ${m.name}.`);}})}];
+  openMenu(anchor,items,{kb,back:anchor.closest('.item')||anchor,label:m.name});}
+function appMenu(kb){
+  const b=$('#appmenu');
+  openMenu(b,[
+    {t:'Add machine by address…',a:addMachine},
+    !st.phone&&{t:'Refresh machines',a:()=>toast('Mockup: tailnet list and status refreshed.')},
+    !st.phone&&{t:'New window',a:()=>toast('Mockup: a new Glance window would open.')},
+    '-',
+    {t:'Keyboard shortcuts',a:shortcuts},
+    {t:'Tailscale setup guide',a:()=>toast('Mockup: the Tailscale setup guide would open.')},
+    {t:'Screen sharing setup',a:()=>toast('Mockup: the screen sharing guide would open in the browser.')},
+    {t:'Release notes',a:()=>toast('Mockup: the release notes would open.')},
+    '-',
+    {t:'Settings…',k:'Ctrl+,',a:settings}],{kb,back:b,label:'Glance menu'});}
+function groupMenu(g,anchor,kb){
+  openMenu(anchor,[
+    {t:'Rename group…',a:()=>ask({title:'Rename group',fields:[{n:'name',l:'Name',v:g.name}],ok:'Save',onOk:v=>{if(v.name.trim())g.name=v.name.trim();render();}})},
+    {t:'Delete group…',danger:1,a:()=>{const k=M.filter(m=>m.groups.includes(g.id)).length;ask({title:`Delete the group ${g.name}?`,text:`${k?`Its ${k} machine${k===1?'':'s'} stay in your list`:'No machines are in it'}; only the group goes.`,ok:'Delete group',danger:1,safe:1,onOk:()=>{G=G.filter(x=>x!==g);M.forEach(m=>m.groups=m.groups.filter(x=>x!==g.id));render(1);toast(`Deleted the group ${g.name}.`);}})}}],{kb,back:$(`.sc[data-scope="g:${g.id}"]`),label:g.name});}
+function scopeMenu(kb){
+  const c=compute(),cnt=sc=>c.b.filter(m=>inScope(m,sc,c.rec)).length,it=(sc,dot)=>({t:scopeName(sc,1),k:String(cnt(sc)),chk:st.scope===sc,dot,a:()=>setScope(sc)});
+  const tags=[...new Set(c.b.flatMap(m=>m.tags))].sort();
+  openMenu($('#scope-btn'),[it('all'),it('fav'),it('recent'),it('online'),G.length&&'-',...G.map(g=>it('g:'+g.id,g.c)),tags.length&&'-',...tags.map(t=>it('t:'+t))],{kb,back:$('#scope-btn'),label:'Show'});}
+
+/* ---------- actions ---------- */
+function connect(m,win){const t=tabOf(m);
+  if(win)toast(`Mockup: ${m.name} would open in a new window.`);
+  else if(t)toast(`Mockup: would switch to ${m.name}'s tab (${tabWord[t]}).`);
+  else toast(`Mockup: would open the login for ${m.name}.`);
+  if(!t){m.used=0;M.forEach(x=>{if(x!==m&&x.used!=null)x.used+=1;});render();}}
+function wake(m){toast(`Mockup: Wake-on-LAN sent to ${m.name}.`);}
+function toggleFav(m){m.fav=!m.fav;render();toast(m.fav?`${m.name} added to Favorites.`:`${m.name} removed from Favorites.`);}
+function setScope(sc){st.scope=sc;st.fid=null;render(1);}
+function newGroup(m){ask({title:'New group',text:m?`${m.name} will be added to it.`:'',fields:[{n:'name',l:'Name',p:'e.g. Office'}],ok:'Create',onOk:v=>{const n=v.name.trim();if(!n)return;const g={id:'g'+gseq,name:n,c:(gseq++)-1};G.push(g);if(m)m.groups.push(g.id);render();toast(`Created the group ${n}.`);}});}
+function addMachine(){ask({title:'Add machine',text:'Glance checks the address and adds the machine to your list.',fields:[{n:'host',l:'Address',p:'hostname, MagicDNS name or IP (optionally :port)'},{n:'name',l:'Name (optional)',p:'Shown instead of the address'}],ok:'Add',onOk:v=>{const h=v.host.trim();if(!h)return;const m={id:++mseq,name:v.name.trim()||h,manual:1,addr:h,on:1,vnc:'checking',groups:[],tags:[]};M.push(m);if(st.mode==='empty')setMode('normal');render(1);toast(`Added ${m.name}.`);setTimeout(()=>{m.vnc='yes';render();},1500);}});}
+function settings(){ask({title:'Settings',cancel:'',ok:'Close',html:`<div class="sett"><p class="muted">Every control stays as it is today; they are only grouped under headings.</p><div class="eyebrow">Appearance</div><div class="srow"><span>Theme</span><span class="muted">System · Light · Dark</span></div><div class="eyebrow">This computer</div><div class="srow"><span>Share this computer</span><span class="muted">Off</span></div><div class="srow"><span>Mac screen sharing</span><span class="muted">…</span></div><div class="srow"><span>Wake relay</span><span class="muted">…</span></div><div class="srow"><span>Start at sign-in</span><span class="muted">On</span></div><div class="eyebrow">Updates</div><div class="srow"><span>Updates</span><span class="muted">Check automatically</span></div></div>`});}
+function shortcuts(){const r=(k,t)=>`<div class="srow"><span>${t}</span><span>${k}</span></div>`,K=s=>`<kbd class="k">${s}</kbd>`;
+  ask({title:'Keyboard shortcuts',cancel:'',ok:'Close',html:`<div class="sett"><div class="eyebrow">Machines</div>${r(K('/')+' or '+K('Ctrl+F'),'Search')}${r(K('Esc'),'Clear search')}${r(K('←')+K('↑')+K('↓')+K('→'),'Move between machines')}${r(K('Home')+' '+K('End'),'First / last machine')}${r(K('Enter'),'Connect')}${r(K('Ctrl+Enter'),'Connect in a new window')}${r(K('Shift+F10'),'Machine menu')}<div class="eyebrow">Anywhere</div>${r(K('Ctrl+Alt+Shift+T'),'Connect to another machine')}</div>`});}
+function ask(o){
+  const d=$('#dlg'),f=$('#dlg-f'),prev=document.activeElement;
+  f.innerHTML=`<h3>${esc(o.title)}</h3>${o.text?`<p class="muted">${esc(o.text)}</p>`:''}${o.html||''}${(o.fields||[]).map(x=>`<label class="field"><span>${esc(x.l)}</span><input name="${x.n}" value="${esc(x.v||'')}" placeholder="${esc(x.p||'')}" autocomplete="off" spellcheck="false"></label>`).join('')}<div class="dlg-actions">${o.cancel===''?'':`<button value="c" class="btn" id="d-c">${o.cancel||'Cancel'}</button>`}<button value="ok" class="btn ${o.danger?'danger':'primary'}" id="d-ok">${esc(o.ok)}</button></div>`;
+  d.returnValue='';d.showModal();
+  const inp=$('input',f);if(inp){inp.focus();inp.select();}else(o.safe?$('#d-c'):$('#d-ok')).focus();
+  $$('input',f).forEach(i=>i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();d.close('ok');}});
+  d.onclose=()=>{if(d.returnValue==='ok'&&o.onOk)o.onOk(Object.fromEntries(new FormData(f)));if(prev&&prev.isConnected&&prev!==document.body)prev.focus();else focusItem(st.fid);};}
+function openSheet(){
+  const app=$('#app'),s=document.createElement('div'),sc=document.createElement('div');sc.className='scrim';s.className='sheet';s.setAttribute('role','dialog');s.setAttribute('aria-label','Filter and sort');
+  const draw=()=>{s.innerHTML=`<h3>Filter and sort</h3><div class="eyebrow">Status</div><div class="chips">${chipsHTML(true)}</div><div class="eyebrow">Sort</div><select id="sh-sort" aria-label="Sort">${$('#sort').innerHTML}</select><div class="dlg-actions"><button class="btn" data-chip="clear">Clear all</button><button class="btn primary" id="sh-done">Done</button></div>`;$('#sh-sort',s).value=st.sort;};
+  const close=()=>{s.remove();sc.remove();$('#filt-btn').focus();};
+  draw();app.append(sc,s);$('.chip',s).focus();
+  sc.onclick=close;
+  s.addEventListener('click',e=>{if(e.target.closest('#sh-done'))close();else if(e.target.closest('[data-chip]')){const k=e.target.closest('[data-chip]').dataset.chip;chip(k);draw();$(`[data-chip="${k}"]`,s)?.focus();}});
+  s.addEventListener('change',e=>{if(e.target.id==='sh-sort'){st.sort=e.target.value;render(1);}});
+  s.addEventListener('keydown',e=>{if(e.key==='Escape')close();});}
+function chip(k){
+  if(k==='clear'){st.stat='';st.os.clear();}
+  else if(k.startsWith('stat:')){const v=k.slice(5);st.stat=st.stat===v?'':v;}
+  else{const o=k.slice(3);st.os.has(o)?st.os.delete(o):st.os.add(o);}
+  render(1);}
+function setMode(v){st.mode=v;$('#mk-state').value=v;st.fid=null;render(1);}
+
+/* ---------- wiring ---------- */
+$('#s-ic').outerHTML=I.search;$('#b-ic').outerHTML=I.warn;
+$('#appmenu').innerHTML=I.menu;$('#v-grid').innerHTML=I.grid;$('#v-list').innerHTML=I.list;$('#add-btn').innerHTML=I.plus+'<span>Add machine…</span>';
+$('.tab-new').innerHTML=I.plus;
+$$('[data-win]').forEach(w=>w.innerHTML=`<button class="win-btn" tabindex="-1" title="Minimize">${I.min}</button><button class="win-btn" tabindex="-1" title="Maximize">${I.max}</button><button class="win-btn close" tabindex="-1" title="Close">${I.close}</button>`);
+$$('.tab').forEach(b=>{const m=M.find(x=>x.name===b.dataset.tab);b.innerHTML=`${m.tab==='reconnecting'?I.sync:m.tab==='check'?I.warn.replace('<svg','<svg class="w"'):osIcon(m)}<span>${m.name}</span>`;b.onclick=()=>toast(`Mockup: would show the session for ${m.name}.`);});
+$('.tab-new').onclick=()=>toast('This is the machines screen (UX-05 reworks tabs later).');
+$('#appmenu').onclick=e=>appMenu(e.detail===0);
+$('#scope-btn').onclick=e=>scopeMenu(e.detail===0);
+$('#filt-btn').onclick=openSheet;
+$('#add-btn').onclick=addMachine;
+$('#sort').onchange=e=>{st.sort=e.target.value;render(1);};
+$('#v-grid').onclick=()=>{st.phone?st.viewP='grid':st.viewD='grid';render();};
+$('#v-list').onclick=()=>{st.phone?st.viewP='list':st.viewD='list';render();};
+const search=$('#search');
+search.oninput=()=>{st.q=search.value;render(1);};
+search.onkeydown=e=>{if(e.key==='Escape'&&search.value){search.value='';st.q='';render(1);e.preventDefault();}else if(e.key==='ArrowDown'){e.preventDefault();focusItem(st.fid);}};
+document.addEventListener('keydown',e=>{
+  const inField=/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)||$('#dlg').open;
+  if(!inField&&e.key==='/'||(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'&&!$('#dlg').open){e.preventDefault();search.focus();search.select();}});
+document.addEventListener('click',e=>{const k=e.target.closest('[data-chip]');if(k&&k.isConnected&&!k.closest('.sheet'))chip(k.dataset.chip);
+  const a=e.target.closest('[data-act]');if(!a||a.closest('.item'))return;
+  if(a.dataset.act==='add')addMachine();if(a.dataset.act==='guide')toast('Mockup: the Tailscale setup guide would open.');if(a.dataset.act==='clearq'){search.value='';st.q='';render(1);search.focus();}});
+const list=$('#list');
+list.addEventListener('click',e=>{const it=e.target.closest('.item');if(!it)return;const m=byId(it.dataset.id),a=e.target.closest('[data-act]');st.fid=m.id;
+  if(!a){connect(m,e.ctrlKey||e.metaKey);return;}
+  if(a.dataset.act==='fav')toggleFav(m);else if(a.dataset.act==='menu')machineMenu(m,a,e.detail===0);else if(a.dataset.act==='wake')wake(m);});
+list.addEventListener('auxclick',e=>{const it=e.target.closest('.item');if(it&&e.button===1&&!e.target.closest('[data-act]'))connect(byId(it.dataset.id),1);});
+list.addEventListener('contextmenu',e=>{const it=e.target.closest('.item');if(!it)return;e.preventDefault();st.fid=+it.dataset.id;machineMenu(byId(it.dataset.id),$('.more',it),e.button!==2);});
+list.addEventListener('focusin',e=>{const it=e.target.closest('.item');if(!it)return;$$('#list .item').forEach(x=>x.tabIndex=-1);it.tabIndex=0;st.fid=+it.dataset.id;});
+function geo(its,i,dir){const r=its[i].getBoundingClientRect(),cx=r.left+r.width/2;
+  let c=its.map((x,j)=>[x.getBoundingClientRect(),j]).filter(([b])=>dir>0?b.top>r.top+4:b.top<r.top-4);if(!c.length)return i;
+  const ty=dir>0?Math.min(...c.map(([b])=>b.top)):Math.max(...c.map(([b])=>b.top));c=c.filter(([b])=>Math.abs(b.top-ty)<4);
+  c.sort((a,b)=>Math.abs(a[0].left+a[0].width/2-cx)-Math.abs(b[0].left+b[0].width/2-cx));return c[0][1];}
+list.addEventListener('keydown',e=>{
+  const it=e.target.closest('.item');if(!it||e.target!==it)return;
+  const its=$$('#list .item'),i=its.indexOf(it),g=view()==='grid'&&!st.phone,m=byId(it.dataset.id);let j=null;
+  if(e.key==='ArrowRight'&&g)j=Math.min(i+1,its.length-1);else if(e.key==='ArrowLeft'&&g)j=Math.max(i-1,0);
+  else if(e.key==='ArrowDown')j=g?geo(its,i,1):Math.min(i+1,its.length-1);else if(e.key==='ArrowUp')j=g?geo(its,i,-1):Math.max(i-1,0);
+  else if(e.key==='Home')j=0;else if(e.key==='End')j=its.length-1;
+  else if(e.key==='Enter'){e.preventDefault();connect(m,e.ctrlKey||e.metaKey);return;}
+  else if(e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey){e.preventDefault();machineMenu(m,$('.more',it),true);return;}
+  else return;
+  e.preventDefault();focusItem(its[j].dataset.id);its[j].scrollIntoView({block:'nearest'});});
+const side=$('#side');
+side.addEventListener('click',e=>{const gm=e.target.closest('.gm');if(gm){groupMenu(gById(gm.dataset.g),gm,e.detail===0);return;}
+  if(e.target.closest('#g-new')){newGroup();return;}
+  const s=e.target.closest('.sc');if(s)setScope(s.dataset.scope);});
+side.addEventListener('keydown',e=>{const s=e.target.closest('.sc');if(!s)return;const all=$$('.sc',side),i=all.indexOf(s);let j=null;
+  if(e.key==='ArrowDown')j=Math.min(i+1,all.length-1);else if(e.key==='ArrowUp')j=Math.max(i-1,0);else if(e.key==='Home')j=0;else if(e.key==='End')j=all.length-1;
+  else if((e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey)&&s.dataset.scope.startsWith('g:')){e.preventDefault();groupMenu(gById(s.dataset.scope.slice(2)),s.parentNode.querySelector('.gm'),true);return;}
+  else return;
+  e.preventDefault();all.forEach(x=>x.tabIndex=-1);all[j].tabIndex=0;all[j].focus();});
+/* mockup controls */
+$$('#mk .seg').forEach(sg=>sg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;$$('button',sg).forEach(x=>x.setAttribute('aria-pressed',x===b));
+  if(sg.dataset.mk==='theme')document.documentElement.dataset.theme=b.dataset.v;
+  else{st.phone=b.dataset.v==='1';document.body.classList.toggle('phone',st.phone);$('#app').classList.toggle('mobile',st.phone);st.fid=null;closeMenus();render(1);}}));
+$('#mk-state').onchange=e=>setMode(e.target.value);
+render();
+</script>
+</body>
+</html>

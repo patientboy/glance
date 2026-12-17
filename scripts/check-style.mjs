@@ -12,6 +12,10 @@
 // 5. Status colours and signal at least 0.075 apart in OKLab, per theme.
 // 6. Icon source SVGs (src-tauri/icons/source/**, public/*.svg) hold no external reference,
 //    script, embedded image or text (SEC-3).
+// 7. Group colours (WI-005, UX-08): --g0..--g3 are 3:1 markers on card, field, hover and the
+//    selected fill, and 0.075 OKLab from signal, every status colour and each other (check 5).
+// 8. The machines workspace modules set HTML only from icon constants (WI-005 SEC-1): no
+//    innerHTML / outerHTML / insertAdjacentHTML / document.write built from data.
 // Prints every pair and ratio; exits 1 on any failure.
 
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
@@ -206,6 +210,9 @@ const LITERAL_RE = new RegExp(
 );
 const TS_LITERAL_RE = /(?:["'`]|[:(,]\s*)#[0-9a-fA-F]{3,8}(?![\w-])|\b(?:rgba?|hsla?|hwb|oklab|oklch)\(/i;
 
+/** Categorical group colours (WI-005, UX-08). */
+export const GROUP_TOKENS = ["g0", "g1", "g2", "g3"];
+
 /** Pairs every theme must meet; [fg, bg, min, note]. A bg may be "tok/over" = tok composited over `over`. */
 const TEXT = 4.5, NONTEXT = 3;
 const HAND_PAIRS = [
@@ -233,6 +240,9 @@ const HAND_PAIRS = [
   ["on-overlay", "overlay-strong/#000000", TEXT, "drop zone over a black remote screen"],
   ...["bg", "panel", "card", "field", "tint-strong/panel", "float/#ffffff", "float/#000000"].map((b) => ["accent", b, NONTEXT, "signal: ring, marker"]),
   ["ok", "card", NONTEXT, "online dot"],
+  ...GROUP_TOKENS.flatMap((g) =>
+    ["card", "panel", "field", "card-hover", "tint-strong/panel"].map((b) => [g, b, NONTEXT, "group colour marker (UX-08)"]),
+  ),
   ["offline", "card", NONTEXT, "offline dot"],
   ["primary", "panel", NONTEXT, "primary button edge"],
   ["err", "panel", NONTEXT, "destructive button edge"],
@@ -400,7 +410,7 @@ export function checkTsLiterals(files) {
 
 export function checkDistinct(themes, floor = 0.075) {
   const failures = [], rows = [];
-  const names = ["accent", "ok", "warn", "err", "info"];
+  const names = ["accent", "ok", "warn", "err", "info", ...GROUP_TOKENS];
   for (const [themeName, theme] of Object.entries(themes)) {
     for (let i = 0; i < names.length; i++)
       for (let j = i + 1; j < names.length; j++) {
@@ -415,6 +425,36 @@ export function checkDistinct(themes, floor = 0.075) {
       }
   }
   return { failures, rows };
+}
+
+/** The workspace modules (WI-005 SEC-1): data reaches the DOM only as text or attributes. */
+export const NO_HTML_FILES = ["src/machines.ts", "src/wsview.ts", "src/wsmenu.ts", "src/main.ts", "src/settings.ts"];
+// Sinks, also the newer setHTMLUnsafe/parseHTMLUnsafe, and the name of one built from strings
+// (e[k] with k = "inner" + "HTML") (WI-005 C-1).
+const HTML_SINK_RE =
+  /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write(ln)?\b|\bcreateContextualFragment\b|\bDOMParser\b|\bsrcdoc\b|\bsetHTMLUnsafe\b|\bparseHTMLUnsafe\b|["'`](inner|outer)?HTML["'`]|["'`](inner|outer)["'`]/;
+/** The only right-hand sides allowed: an icon constant, iconFor(...), or "". */
+const HTML_OK_RE =
+  /^\s*\(?[\w$.\[\]()"-]*\.innerHTML\s*=\s*(ICONS\.\w+|ICONS\[\s*"[\w-]+"\s*\]|iconFor\([^()]*\)|"")\)?\s*[;,]?\s*(\/\/.*)?$|^\s*\w+: \(\w+, \w+\) => \(\w+\.innerHTML = iconFor\([^()]*\)\),$/;
+/** Fixed markup in main.ts, each with why it is safe: [file, start of the trimmed line, reason]. */
+export const HTML_ALLOW = [
+  ["src/main.ts", "b.innerHTML = `<span class=\"tab-icon\">${icon}</span>", "tab strip: fixed markup and icon constants; the name is set with textContent"],
+  ["src/main.ts", "$(\"shortcuts-body\").innerHTML = html;", "Shortcuts: fixed words and key names, no stored data"],
+];
+
+/** files: [{ name, text }]; only NO_HTML_FILES are looked at. */
+export function checkNoHtml(files) {
+  const failures = [];
+  for (const { name, text } of files) {
+    if (!NO_HTML_FILES.includes(name)) continue;
+    text.split(/\r?\n/).forEach((line, i) => {
+      if (/^\s*(\/\/|\*)/.test(line) || !HTML_SINK_RE.test(line)) return;
+      if (HTML_OK_RE.test(line)) return;
+      if (HTML_ALLOW.some(([f, start]) => f === name && line.trim().startsWith(start))) return;
+      failures.push(`html: ${name}:${i + 1}: ${line.trim().slice(0, 100)}; set text with textContent, HTML only from ICONS`);
+    });
+  }
+  return failures;
 }
 
 /** SEC-3: problems in one SVG's text. */
@@ -452,7 +492,7 @@ export function checkStyle(css, tsFiles = []) {
   const c = checkContrast(themes, rules);
   const d = checkDistinct(themes);
   return {
-    failures: [...tokens.failures, ...c.failures, ...checkSignal(rules), ...checkCssLiterals(rules), ...checkTsLiterals(tsFiles), ...d.failures],
+    failures: [...tokens.failures, ...c.failures, ...checkSignal(rules), ...checkCssLiterals(rules), ...checkTsLiterals(tsFiles), ...checkNoHtml(tsFiles), ...d.failures],
     contrast: c.rows,
     distinct: d.rows,
   };
@@ -485,5 +525,5 @@ if (isMain) {
     for (const f of res.failures) console.log(`  ${f}`);
     process.exit(1);
   }
-  console.log("\ncheck:style passed: contrast, signal roles, literals, distinctness, icon sources.");
+  console.log("\ncheck:style passed: contrast, signal roles, literals, distinctness, icon sources, workspace HTML.");
 }

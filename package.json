@@ -12,7 +12,8 @@
     "check:style": "node scripts/check-style.mjs",
     "test:style": "node --test scripts/check-style.test.mjs",
     "test:reconnect": "node --experimental-strip-types --test scripts/reconnect.test.mjs",
-    "test:diagnose": "node --experimental-strip-types --test scripts/diagnose.test.mjs"
+    "test:diagnose": "node --experimental-strip-types --test scripts/diagnose.test.mjs",
+    "test:machines": "node --experimental-strip-types --test scripts/machines.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

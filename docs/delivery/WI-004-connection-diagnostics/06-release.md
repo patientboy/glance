@@ -1,6 +1,6 @@
 # WI-004 Release: Connection diagnostics
 
-Gate: READY TO MERGE (pull request #13 into main; merged only after all six checks pass on this commit; nothing tagged)
+Gate: MERGED (pull request #13 into main as ab9e0da; all six checks green on 8aad49b; released as v0.6.0)
 
 The owner asked to finish this up; the coordinator merges #13 once CI is green on the head commit.
 

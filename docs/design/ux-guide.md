@@ -75,6 +75,50 @@ progress are neutral. A new hue is added only for a meaning, at the same lightne
 0.075 OKLab from every status colour and from signal. Contrast table:
 `docs/delivery/WI-002-genome-palette-extra-colours-and-new-ico/04-ux-review.md`.
 
+### Group colours (settled in the WI-005 UX review; UX-08)
+
+Categorical markers for user-made groups, `--g0`-`--g3`, cycling for a fifth group and beyond.
+Always a dot followed by the group's name, never colour alone; applied by class (`gdot g0`), never
+an inline style. Rule: 3:1 on card, field and the selected fill (`--tint-strong` over panel), and
+at least 0.075 OKLab from signal, every status colour and each other (enforced by
+`check-style.mjs`).
+
+| Token | Light | Dark | Lowest contrast / closest pair |
+|---|---|---|---|
+| `--g0` violet | `#6a4fb0` | `#b0a0f2` | 5.34:1 L; Dark g2 0.087 |
+| `--g1` teal | `#087a7f` | `#4fc6c6` | 4.37:1 L; Light info 0.076 |
+| `--g2` magenta | `#95407f` | `#e19bd0` | 5.41:1 L; Dark g0 0.087 |
+| `--g3` olive | `#61660f` | `#b8c36a` | 5.25:1 L; Light ok 0.080 |
+
+## Machines workspace (settled in the WI-005 UX review)
+
+- Layout: top bar (brand, search with `/` hint, ☰ "Glance menu"); sidebar (All, Favorites,
+  Recent, Online; Groups with +; Tags "from Tailscale", read-only); list pane with a toolbar
+  (title, count, filter, sort, Grid/List, "Add machine…"), removable filter chips with "Clear all",
+  then cards or rows. Below 720 px the sidebar becomes a scope button ("All ▾ n") and filters move
+  to a "Filter and sort" sheet; list view, 44 px targets, star and ⋯ always shown.
+- One word per state, everywhere: "Screen sharing", "No screen sharing", "Checking…", "Offline",
+  "Not answering" (an address machine that doesn't answer). Tab badges on items: "Open",
+  "Reconnecting", "Needs a check", "Disconnected" (same rule as the tab strip). An address machine
+  carries an "Address" marker.
+- An item is one focusable `listitem` (never a button wrapping buttons) with a full name: name,
+  OS or "added by address", status, tab state, favorite, groups. Star, ⋯ and Wake are sibling
+  buttons out of the tab order; their actions are all in the ⋯ menu.
+- Keyboard: each list (sidebar, items) is one tab stop with roving tabindex; arrows by grid
+  geometry, Home/End, Enter connects, Ctrl/⌘+Enter new window, Menu/Shift+F10 or right-click opens
+  the menu; `/` and Ctrl/⌘+F only while the home screen shows, so no remote key is taken. Closing
+  a menu or dialog returns focus to the item; after a removal focus goes to the next item.
+- Menus: three groups separated by lines (act on it / organise it / maintain it); the
+  destructive item is last, ends with "…", and confirms with Cancel focused, saying what is kept.
+  App-wide actions and help links live in the app menu, not in a footer. No shortcut hint is shown
+  for a shortcut that doesn't exist.
+- Empty states say why it's empty and what to do, with the action as a button. Never show "No
+  machines yet" before discovery has answered; mark the list `aria-busy` while it loads.
+- Announce the shown count once per scope, filter or debounced search change ("{n} machines
+  shown"); probe results are never announced.
+- Settings sections use real headings styled as `.eyebrow`: Appearance, This computer, Updates;
+  links sit after the sections with no heading.
+
 ## Focus and motion
 
 - `:focus-visible`: 2 px signal outline, offset 2 px, on every control; inset (offset -2 px)
