@@ -19,3 +19,10 @@
 - 2026-12-16 06:24:13 WI-001 release -> done
 - 2026-12-16 06:24:13 WI-002 resumed
 - 2026-12-16 22:19:40 WI-002 release -> done
+- 2026-12-16 22:33:37 WI-003 opened: Automatic reconnect (standard)
+- 2026-12-16 22:37:55 WI-003 requirements -> design
+- 2026-12-16 22:44:05 WI-003 design -> security
+- 2026-12-16 22:49:36 WI-003 back from security to design: Security design review FAIL: F-1 High (Q1 Tailscale check is only the 100.64/10 range), F-2 and F-3 Medium
+- 2026-12-16 22:53:15 WI-003 design -> security
+- 2026-12-16 22:54:06 WI-003 security -> ux
+- 2026-12-17 01:34:58 WI-003 ux -> implement

@@ -1,5 +1,5 @@
 {
-  "active": "WI-002",
+  "active": "WI-003",
   "bypass": null,
   "items": {
     "WI-001": {
@@ -227,6 +227,121 @@
           "at": "2026-12-16T22:19:40",
           "from": "release",
           "to": "done"
+        }
+      ]
+    },
+    "WI-003": {
+      "id": "WI-003",
+      "title": "Automatic reconnect",
+      "track": "standard",
+      "stage": "implement",
+      "folder": "WI-003-automatic-reconnect",
+      "opened": "2026-12-16T22:33:37",
+      "manifest": {
+        "src/keys.ts": "a3011c143a856a84",
+        "src/main.ts": "f05cd3c3474a1c0c",
+        "src/settings.ts": "a3bcbe1d50622f5d",
+        "src/softkbd.ts": "c52bc3b7b69a5dc2",
+        "src/style.css": "e924f59fcdb328be",
+        "src/touch.ts": "99aa3fb17a8b76ff",
+        "src-tauri/.cargo/config.toml": "2765a288b5ac4a76",
+        "src-tauri/build.rs": "ef2746dbb891721f",
+        "src-tauri/capabilities/default.json": "e551663429b60e67",
+        "src-tauri/capabilities/desktop.json": "68a55eb83ceb929f",
+        "src-tauri/Cargo.lock": "7c33cc22cf864547",
+        "src-tauri/Cargo.toml": "ef788215c87c1159",
+        "src-tauri/icons/128x128.png": "273ce99979d05a15",
+        "src-tauri/icons/128x128@2x.png": "bced499467f2ade1",
+        "src-tauri/icons/32x32.png": "7094237f6e5dfaa7",
+        "src-tauri/icons/64x64.png": "e7090db2d1eebedd",
+        "src-tauri/icons/icon.icns": "962947035e5cdf1b",
+        "src-tauri/icons/icon.ico": "b598aaf4da3ea685",
+        "src-tauri/icons/icon.png": "a2f8c5c8f6b8aee5",
+        "src-tauri/icons/source/icon-bg.svg": "ae5451c46c124181",
+        "src-tauri/icons/source/icon-fg.svg": "0b01a5821bba2ccc",
+        "src-tauri/icons/source/icon-mono.svg": "e7e02292f109d15b",
+        "src-tauri/icons/source/icon.json": "2aed38008517c4ab",
+        "src-tauri/icons/source/icon.svg": "fcf84e4db09868c9",
+        "src-tauri/icons/Square107x107Logo.png": "05d2b52eb9c26e93",
+        "src-tauri/icons/Square142x142Logo.png": "ac6721c6b62015a8",
+        "src-tauri/icons/Square150x150Logo.png": "e6754263460c994a",
+        "src-tauri/icons/Square284x284Logo.png": "b51bb6f0e5c2a7ea",
+        "src-tauri/icons/Square30x30Logo.png": "ed45d10927717542",
+        "src-tauri/icons/Square310x310Logo.png": "89b7cea493d89cd0",
+        "src-tauri/icons/Square44x44Logo.png": "b1f42ff619c38728",
+        "src-tauri/icons/Square71x71Logo.png": "c8a31e88cc5e53bc",
+        "src-tauri/icons/Square89x89Logo.png": "125c8f28e149c0dc",
+        "src-tauri/icons/StoreLogo.png": "dfeb0e536a4236d8",
+        "src-tauri/src/background.rs": "05cd0ecc0e867841",
+        "src-tauri/src/host/clipboard.rs": "1c89256c8d5d9f5c",
+        "src-tauri/src/host/encode.rs": "816360f79dc95d60",
+        "src-tauri/src/host/fb.rs": "cf2da7cabe1783b0",
+        "src-tauri/src/host/keys.rs": "1820100c39448ff8",
+        "src-tauri/src/host/mod.rs": "4b81be1d01754d45",
+        "src-tauri/src/host/pixel.rs": "98c27a11918bb2fc",
+        "src-tauri/src/host/server.rs": "d841138361de03b1",
+        "src-tauri/src/host/tests.rs": "aa161f9cb7633de1",
+        "src-tauri/src/host/tight.rs": "ee289b7193569c3b",
+        "src-tauri/src/host/win/capture.rs": "4374becf2f565059",
+        "src-tauri/src/host/win/input.rs": "af5ca93979cf2f9e",
+        "src-tauri/src/host/win/mod.rs": "7946ef8dcaf26a4f",
+        "src-tauri/src/lib.rs": "38de4d5c3daf433c",
+        "src-tauri/src/mac_sharing.rs": "68f467e21c9e8f8b",
+        "src-tauri/src/main.rs": "f51d7746e07b65d2",
+        "src-tauri/src/rfb/auth.rs": "8646dee79218cbf9",
+        "src-tauri/src/rfb/batch.rs": "69ac69e82046b098",
+        "src-tauri/src/rfb/decode.rs": "4a57817f2036cc03",
+        "src-tauri/src/rfb/io.rs": "b83c172797fd6ecc",
+        "src-tauri/src/rfb/mod.rs": "5d5d5426fa8ca2b2",
+        "src-tauri/src/rfb/secure.rs": "b8a23bc4c6ca8144",
+        "src-tauri/src/rfb/trust.rs": "d510a20416506a7d",
+        "src-tauri/src/share.rs": "ae1589d4524bc493",
+        "src-tauri/src/tailscale.rs": "0ca77cd1c3410c9a",
+        "src-tauri/src/wake.rs": "58e9817c6a6368f6",
+        "src-tauri/tauri.conf.json": "e4f036b2f70377f8",
+        "src-tauri/tauri.linux.conf.json": "3e93fb5962225e82",
+        "src-tauri/tauri.macos.conf.json": "f9f3c52aebb7d86d",
+        "src-tauri/tauri.windows.conf.json": "0cae30ebcfbdcda4",
+        "index.html": "1654a06b096d37c2",
+        "public/app-icon.svg": "7bf33ce916a3cec5",
+        "package.json": "ca7aa27f7ba932d8",
+        "package-lock.json": "8970faaf2312231a",
+        "vite.config.ts": "7c1ac234f0ad887f",
+        "tsconfig.json": "2ff180b1d8400ff4",
+        ".github/workflows/build.yml": "0f362aba82f2fca7",
+        ".github/workflows/checks.yml": "d2c1a5215e61e93e"
+      },
+      "history": [
+        {
+          "at": "2026-12-16T22:37:55",
+          "from": "requirements",
+          "to": "design"
+        },
+        {
+          "at": "2026-12-16T22:44:05",
+          "from": "design",
+          "to": "security"
+        },
+        {
+          "at": "2026-12-16T22:49:36",
+          "from": "security",
+          "to": "design",
+          "why": "Security design review FAIL: F-1 High (Q1 Tailscale check is only the 100.64/10 range), F-2 and F-3 Medium"
+        },
+        {
+          "at": "2026-12-16T22:53:15",
+          "from": "design",
+          "to": "security"
+        },
+        {
+          "at": "2026-12-16T22:54:06",
+          "from": "security",
+          "to": "ux"
+        },
+        {
+          "at": "2026-12-17T01:34:58",
+          "from": "ux",
+          "to": "implement"
         }
       ]
     }

@@ -83,11 +83,30 @@ progress are neutral. A new hue is added only for a meaning, at the same lightne
 - `prefers-reduced-motion: reduce`: no scaling or rotation; dialogs fade; spinners pulse
   opacity; the remote bell shows a static flash.
 
+## Session status (settled in the WI-003 UX review)
+
+- The session overlay card has one state at a time: icon (spinner, warning tile or none), title,
+  status line (`--body`, tabular numbers), detail (`--muted`, the reason), buttons. Set them all
+  together; never leave a stale line from the previous state.
+- While Glance retries by itself there is no primary button (Stop first and focused, Reconnect
+  now plain, disabled in place while a try runs); `.primary` returns on the end state's Reconnect.
+- Escape means Stop only while retrying, never Back. Key activation is ignored for 1 s after the
+  card appears, so typing meant for the remote doesn't press it.
+- A security question met by something automatic never opens a dialog: the card (or tab) says
+  "Check before reconnecting" with the warning tile, and Reconnect asks the question.
+- Announce phase changes once (lost, offline, reconnected, gave up, check) via `#toast-live`;
+  never a countdown or each try. Focus moves only in the shown tab and only with no dialog open.
+- Tab strip status replaces the OS icon: two-arrow sync glyph (muted, never animated) = reconnecting
+  or waiting for a network; warning triangle in `--warn` = needs the person; OS icon in `--err`
+  with strikethrough (`.off`) = disconnected. A tooltip names the state. Only outcomes that need the
+  person raise a toast for a background tab.
+
 ## Icons
 
 - In-app: inline SVG, 24 x 24 grid, 2 px padding, stroke 2, round caps and joins,
   `currentColor`, no fill, no `<text>`. Rendered stroke 1.4-1.8 px: raise `stroke-width` for
-  icons shown below 16 px (2.4 at 14 px). Title-bar caption glyphs: 12 grid at 11 px, stroke 1.1
+  icons shown below 16 px (2.4 at 14 px). Refresh (one arc, reload a list) and sync (two arcs,
+  reconnecting) are different glyphs for different meanings. Title-bar caption glyphs: 12 grid at 11 px, stroke 1.1
   (renders 1 px). One glyph per meaning, one meaning per glyph. Drawn as originals in a
   Lucide-like style; no copied path data.
 - App icon: near-black rounded tile (macOS grid: 824 at 100, radius 184), white screen frame
