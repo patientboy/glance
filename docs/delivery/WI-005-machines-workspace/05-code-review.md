@@ -1,6 +1,6 @@
 # WI-005 Code review: Machines workspace
 
-Review gate: FAIL
+First review (b5acbe6): FAIL. See the recheck at the end.
 
 ## What I reviewed
 
@@ -186,3 +186,40 @@ says each machine appears once.
 | FR-17 | Yes | parsers, `applyPatch`, no write on boot (verified by reading the code; see R-6) |
 | NFR-1 | Yes (model) | test `model on 100 machines under 10 ms`; keyed render. R-3 and R-5 add avoidable probe load. |
 | Must not change: new-window behaviour | **No** | R-1 |
+
+## Recheck (2026-12-17)
+
+**What I checked:**
+- Commit `b6c20d9`, read through `git diff b5acbe6 HEAD`: `src/main.ts`, `src/machines.ts`, `src/wsview.ts`,
+  `src/wsmenu.ts`, `src/style.css`, `src-tauri/src/tailscale.rs` and `scripts/machines.test.mjs`.
+- `npm run typecheck` passes.
+- `npm run test:machines`: 18 tests, 18 pass, 0 fail.
+- `cargo test --lib`: 114 passed, 0 failed.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| R-1 | Fixed | `showHome` calls `startWorkspace()` when `ws` is null (`main.ts:534`). `startWorkspace` returns early if one already exists, so the workspace starts once and its listeners are added once. The link and guide handlers are module-level (`main.ts:1739`), so they work in this window. Settings and the separator before it are hidden here (main window only, as before). Session keys are untouched: `/` and Ctrl+F check `homeShown()`, and `renderTabs` → `ws.render` only schedules a frame. |
+| R-2 | Fixed | `addError` refuses the same host at another port with a clear message (`machines.ts` `addError`, and `check` in `addMachine`). Tested. |
+| R-3 | Fixed | The storage handler reacts only to the hosts and groups keys, calls `reread()` (which keeps this window's prefs), and probes only keys with no result (`probeAll(false, true)`). |
+| R-4 | Fixed | `reload()` now calls `probeAll(false, true)`. |
+| R-5 | Fixed | No probes while `peersState === "loading"`. Saved 100.64.0.0/10 hosts are held back until the peer list answers. `isTailnetIp` is tested. Phones (`none`) are unaffected. |
+| R-6 | Improved | The test now merges and computes over messy stored data and counts 0 writes. It still doesn't run `initWorkspace`. I re-read its boot path and it doesn't write. Accepted as a nit. |
+| R-7 | Fixed | Group ids now come from the clock, so a deleted id isn't reused. They still match `GROUP_ID_RE`: 8 base-36 characters, within the limit of 12. `toggleGroup` reads storage fresh. |
+| R-8 | Fixed | Focus on the star or ⋯ inside an item counts as focus on that item. When the item goes away, focus moves to the item now at the same position. |
+| R-9 | Fixed | `findExisting` also matches a peer's MagicDNS name and its name. Tested. |
+
+**Side effects of the fixes:**
+- **Glance menu.** `closeMenus(true)` now runs in the capture phase. Focus is back on ☰ before the
+  `data-settings`, `data-guide`, `data-ext` and `data-app` handlers run, so `#ask` and the dialogs return focus
+  there. No problems found.
+- **Resize hook.** `syncCompact` returns early unless the compact state changes. It closes menus only on a real
+  layout switch, and `wsmenu` already closes them on resize. No duplicate render on every resize.
+- **Cross-window storage.** Covered under R-3.
+- **Card height.** `height` became `min-height` and the tag row now wraps. That's a layout change only; I didn't
+  verify it visually here.
+
+**New nit (R-10):** `findExisting` matches a peer's short name. Adding an unrelated machine on the local network
+whose host name equals a tailnet peer's name (for example `nas`) is treated as already listed, so that peer gets
+focus. The workaround is to add it by IP address.
+
+Review gate: PASS

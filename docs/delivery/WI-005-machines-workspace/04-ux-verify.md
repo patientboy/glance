@@ -1,6 +1,6 @@
 # WI-005 UX verification: Machines workspace
 
-Verification gate: FAIL
+Verification gate: PASS
 
 Mode: verify. Build: commit `b5acbe6` on `wi-005-machines-workspace`. Compared against the
 owner-approved `mockup.html` and `04-ux-review.md` (UX-1 to UX-9).
@@ -128,3 +128,29 @@ the error path only (clipboard refused in the preview).
 ## To pass
 
 Fix findings 1, 2 and 3; 4 and 5 are small and should go in the same change.
+
+## Recheck (commit `b6c20d9`)
+
+Same method: Vite on port 1443 (1431, 1437 and 1441 were in use by other processes, left
+alone), mocked Tauri commands, made-up machines; storage empty before, cleared after; no
+screenshots saved; tab closed and my server stopped.
+
+| # | Finding | Result |
+|---|---|---|
+| 1 | Focus after Settings from the Glance menu | Fixed. Keyboard (Enter, End, Enter, Escape) and mouse both return focus to "Glance menu"; Tailscale setup guide does too. |
+| 2 | Long address vs status word | Fixed. At 700 px (compact) and 375 px no row overlaps: the status word keeps its width and the address starts after it and ellipsizes (e.g. "Screen sharing" 76–154, address from 160). No horizontal scroll. |
+| 3 | Cards cut off groups and tags | Fixed. A card with three groups and three tags wraps onto a second line inside the card, as in the mockup; cards in that row grow together. |
+| 4 | Focus after "Clear all filters" | Fixed. Focus moves to the first machine, which becomes the list's tab stop; "7 machines shown" is announced. |
+| 5 | Remove announcement | Fixed. Only "Removed {name}." is spoken; focus moves to the next item; Cancel still focused first. |
+
+Regression look against the mockup: desktop grid layout, sidebar, toolbar, chips and cards
+unchanged. A "Connect in a new window" window (simulated with `?session=` and a non-main window
+label) opens straight to the login, does not call `list_peers` until its home is first shown,
+then shows the full workspace (scopes, groups, tags, Open badge on its own machine); its app
+menu hides Settings and the separator before it, as in v0.6.0. Console: only the expected
+errors from the page's own module loading before the mock.
+
+Findings 6 to 8 above are notes and stand. Not covered, as before: real Tailscale, real
+connects, other platforms, a real screen reader.
+
+Recheck verdict: PASS.

@@ -484,7 +484,7 @@
       "id": "WI-005",
       "title": "Machines workspace",
       "track": "standard",
-      "stage": "verify",
+      "stage": "release",
       "folder": "WI-005-machines-workspace",
       "opened": "2026-12-17T18:34:15",
       "manifest": {
@@ -591,6 +591,11 @@
           "at": "2026-12-17T19:23:27",
           "from": "implement",
           "to": "verify"
+        },
+        {
+          "at": "2026-12-17T19:43:48",
+          "from": "verify",
+          "to": "release"
         }
       ]
     }
