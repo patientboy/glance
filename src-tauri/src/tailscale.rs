@@ -36,7 +36,12 @@ fn tailscale_exe() -> String {
 /// The CLI at one of its fixed install paths only (never one found on `PATH`, which anything
 /// with write access there could stand in for: SEC review R-1).
 fn tailscale_exe_fixed() -> Option<&'static str> {
-    let candidates: &[&'static str] = if cfg!(windows) {
+    fixed_candidates().iter().copied().find(|p| std::path::Path::new(p).exists())
+}
+
+/// The fixed install paths, in order.
+fn fixed_candidates() -> &'static [&'static str] {
+    if cfg!(windows) {
         &[r"C:\Program Files\Tailscale\tailscale.exe"]
     } else if cfg!(target_os = "macos") {
         &[
@@ -46,8 +51,64 @@ fn tailscale_exe_fixed() -> Option<&'static str> {
         ]
     } else {
         &["/usr/bin/tailscale", "/usr/local/bin/tailscale"]
+    }
+}
+
+/// The connection check's one CLI call (WI-004): full status, peers included. Fixed; nothing from
+/// the webview or the network is ever added to it.
+pub const STATUS_ARGS: [&str; 2] = ["status", "--json"];
+/// More output than this is not believed (SEC-7).
+pub const STATUS_CAP: usize = 8 << 20;
+
+/// What the connection check's CLI call gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CliOutcome {
+    /// No CLI at a fixed install path (or a phone).
+    NoCli,
+    /// It couldn't start, exited with an error, or said more than `STATUS_CAP`.
+    Failed,
+    TimedOut,
+    Ok(String),
+}
+
+/// `tailscale status --json` from a fixed path, fixed arguments, no shell, no window. stdout is
+/// read through `take(cap + 1)`; past the cap or the time limit the child is killed (and
+/// `kill_on_drop` covers a cancelled check).
+pub async fn status_full(limit: std::time::Duration) -> CliOutcome {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return CliOutcome::NoCli;
+    }
+    let Some(exe) = tailscale_exe_fixed() else { return CliOutcome::NoCli };
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.env("TAILSCALE_BE_CLI", "1").args(STATUS_ARGS).kill_on_drop(true);
+    cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).stdout(std::process::Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let Ok(mut child) = cmd.spawn() else { return CliOutcome::Failed };
+    let Some(stdout) = child.stdout.take() else { return CliOutcome::Failed };
+    let run = async {
+        let out = read_capped(stdout, STATUS_CAP).await;
+        let Ok(Some(out)) = out else {
+            let _ = child.start_kill();
+            return CliOutcome::Failed;
+        };
+        match child.wait().await {
+            Ok(s) if s.success() => CliOutcome::Ok(String::from_utf8_lossy(&out).into_owned()),
+            _ => CliOutcome::Failed,
+        }
     };
-    candidates.iter().copied().find(|p| std::path::Path::new(p).exists())
+    match tokio::time::timeout(limit, run).await {
+        Ok(r) => r,
+        Err(_) => CliOutcome::TimedOut, // `child` is dropped here: killed
+    }
+}
+
+/// Reads to the end, but never more than `cap + 1` bytes: `None` when there was more than `cap`.
+pub async fn read_capped<R: tokio::io::AsyncRead + Unpin>(r: R, cap: usize) -> std::io::Result<Option<Vec<u8>>> {
+    use tokio::io::AsyncReadExt;
+    let mut buf = Vec::new();
+    r.take(cap as u64 + 1).read_to_end(&mut buf).await?;
+    Ok((buf.len() <= cap).then_some(buf))
 }
 
 /// This computer's Tailscale state (running, its own addresses), for deciding whether
@@ -265,6 +326,55 @@ pub async fn self_user() -> Result<(i64, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SEC-7 (NFR-3): the check's CLI call has fixed arguments and only ever a fixed install path.
+    #[test]
+    fn status_args_fixed() {
+        assert_eq!(STATUS_ARGS, ["status", "--json"]);
+        if let Some(exe) = tailscale_exe_fixed() {
+            assert!(fixed_candidates().contains(&exe), "{exe}");
+        }
+        for p in fixed_candidates() {
+            assert!(std::path::Path::new(p).is_absolute(), "{p}");
+        }
+    }
+
+    /// SEC-7 (F-6): more than the cap is refused, without reading (or keeping) more than cap + 1.
+    #[tokio::test]
+    async fn read_capped() {
+        let nine = vec![b'x'; 9 << 20];
+        assert_eq!(super::read_capped(&nine[..], STATUS_CAP).await.unwrap(), None);
+        let eight = vec![b'y'; STATUS_CAP];
+        assert_eq!(super::read_capped(&eight[..], STATUS_CAP).await.unwrap().map(|v| v.len()), Some(STATUS_CAP));
+        assert_eq!(super::read_capped(&b"{}"[..], STATUS_CAP).await.unwrap(), Some(b"{}".to_vec()));
+        // A reader that never ends: only cap + 1 bytes are ever taken from it.
+        let endless = tokio::io::repeat(b'z');
+        assert_eq!(super::read_capped(endless, 1024).await.unwrap(), None);
+    }
+
+    /// SEC-7: a real piped child whose output passes the cap is cut off and refused (a shell
+    /// built in to the OS stands in for the CLI; nothing from Tailscale is run).
+    #[tokio::test]
+    async fn read_capped_piped_child() {
+        let (exe, args): (&str, &[&str]) =
+            if cfg!(windows) { ("cmd", &["/C", "for /L %i in (1,1,4000) do @echo 0123456789"]) } else { ("sh", &["-c", "yes 0123456789 | head -n 4000"]) };
+        let mut child = tokio::process::Command::new(exe)
+            .args(args)
+            .stdout(std::process::Stdio::piped())
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let out = child.stdout.take().unwrap();
+        assert_eq!(super::read_capped(out, 4096).await.unwrap(), None, "more than 4 KiB");
+        let _ = child.start_kill();
+        let mut child = tokio::process::Command::new(exe).args(args).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let out = child.stdout.take().unwrap();
+        let all = super::read_capped(out, 1 << 20).await.unwrap().unwrap();
+        assert!(all.len() >= 4000 * 11, "{}", all.len());
+        let _ = child.wait().await;
+    }
 
     #[test]
     fn whois_person_and_tagged() {

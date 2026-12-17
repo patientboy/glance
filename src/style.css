@@ -1550,6 +1550,159 @@ dialog#unverified { width: 480px; }
 #unverified .dlg-actions { flex-wrap: wrap; }
 #unverified-sub { word-break: break-all; }
 
+/* ───────── Connection check (WI-004) ───────── */
+/* Neutral: only the glyph is coloured. Shape and a hidden word carry each result (UX-3). */
+.diag {
+  text-align: left;
+  margin-bottom: 14px;
+}
+#overlay-diag {
+  margin: 0 0 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.overlay-card.has-diag {
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+}
+dialog#login,
+dialog#diag {
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+}
+dialog#diag {
+  width: 460px;
+}
+#diag .dlg-actions {
+  flex-wrap: wrap;
+}
+#diag .dlg-actions .btn {
+  white-space: nowrap;
+}
+.diag p {
+  margin: 0 0 6px;
+  user-select: text;
+}
+.overlay-card .diag p {
+  margin: 0 0 6px;
+}
+.diag-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.diag-head .diag-title {
+  margin: 0;
+}
+.diag-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.diag-step {
+  font-size: 13px;
+  color: var(--body);
+  line-height: 1.45;
+}
+.diag-step.muted,
+.diag-note,
+.diag-ev {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.diag-server {
+  font-size: 12.5px;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.diag-glyph {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+}
+.diag-glyph svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.diag-glyph.passed {
+  color: var(--ok);
+}
+.diag-glyph.failed {
+  color: var(--err);
+}
+.diag-glyph.cantCheck,
+.diag-glyph.info,
+.diag-glyph.dash {
+  color: var(--muted);
+}
+.diag-glyph .spinner {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border-width: 2px;
+}
+.diag-steps {
+  list-style: none;
+  margin: 8px 0 4px;
+  padding: 0;
+}
+.diag-steps li {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  column-gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.diag-steps .diag-name {
+  color: var(--text);
+}
+.diag-steps li.pending .diag-name {
+  color: var(--muted);
+}
+.diag-steps .diag-ev {
+  overflow-wrap: anywhere;
+}
+.diag-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  margin-top: 4px;
+}
+.diag-links button.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-size: 12.5px;
+}
+.mobile .diag-links button.link {
+  min-height: 44px;
+}
+.diag-copy-text {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+  user-select: text;
+}
+#diag-copy .hint {
+  margin: 0 0 10px;
+}
+dialog#diag-copy {
+  width: 520px;
+}
+
 /* ───────── Keyboard focus (FR-8) ───────── */
 /* A visible ring on every control, the identity dialogs included. */
 :focus-visible {

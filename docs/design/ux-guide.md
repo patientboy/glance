@@ -105,6 +105,23 @@ progress are neutral. A new hue is added only for a meaning, at the same lightne
   (The last case was added in the WI-003 build, beyond the UX review's list; see its
   `05-implementation.md`.)
 
+## Connection check (settled in the WI-004 UX review)
+
+- A failure gets one finding and one next step: the first failed step ("Port 5900: nothing is
+  listening") and what to do, in a neutral block under the existing error (no second red box).
+  The full step list is behind "Show all steps", except in the on-demand "Check connection"
+  dialog, where it is always shown.
+- Step results: check (`--ok`) passed, cross (`--err`) failed, slashed circle (`--muted`) can't
+  check, "i" circle (`--muted`) info, dash (`--muted`) not checked or skipped; each with a hidden
+  result word. Never `--faint` or the caution "!" for these.
+- Results taken from the original failure rather than re-checked start "When you connected:".
+- The block joins the WI-003 card without changing its buttons or focus, and is cleared with every
+  other card state. It never takes focus; Connect, Reconnect, Back or closing cancels a run.
+- Announce once when the run finishes ("Connection check: {step} failed. {next step}"), never per
+  step; `aria-busy` on the list while running.
+- Anything copied for support is shown first in a read-only preview with Copy focused, and the
+  preview says what is left out.
+
 ## Icons
 
 - In-app: inline SVG, 24 x 24 grid, 2 px padding, stroke 2, round caps and joins,

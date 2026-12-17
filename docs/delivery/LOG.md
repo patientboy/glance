@@ -28,3 +28,11 @@
 - 2026-12-17 01:34:58 WI-003 ux -> implement
 - 2026-12-17 02:01:33 WI-003 implement -> verify
 - 2026-12-17 02:14:58 WI-003 verify -> release
+- 2026-12-17 03:20:44 WI-003 release -> done
+- 2026-12-17 03:20:44 WI-004 opened: Connection diagnostics (standard)
+- 2026-12-17 03:23:46 WI-004 requirements -> design
+- 2026-12-17 03:28:50 WI-004 design -> security
+- 2026-12-17 03:33:42 WI-004 security -> ux
+- 2026-12-17 03:48:42 WI-004 ux -> implement
+- 2026-12-17 04:20:47 WI-004 implement -> verify
+- 2026-12-17 04:43:29 WI-004 verify -> release
