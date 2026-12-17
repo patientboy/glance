@@ -20,6 +20,7 @@ checked. Evidence names tests, commands or work items.
 | UX-01 | P0 | Visual system derived from the Genome reference | Token mapping recorded; shared primitives; light/dark/system; contrast checked; before/after screenshots | merged | — | WI-002: tokens applied app-wide, `npm run check:style` gate in CI; merged in #10 (759b451), released in v0.5.0. Not looked at on a real Mac, phone or high-DPI screen |
 | SEC-07 | P0 | Server identity for Apple ARD and VNC-password logins (W-03): warn before sending credentials to an unpinned server over these, or prefer encrypted logins when offered; decide with the owner (it changes what Mac users see) | Design and owner decision first | merged | source-confirmed by the security review | WI-001: warn before an unverified login, owner decisions recorded there; merged in #9 (6137c97), released in v0.5.0. Not yet tried against a real Mac (ARD) |
 | SEC-08 | P2 | Remember one identity per login family per server (a server offering both RSA-AES and VeNCrypt), and tell the person once when the trust file couldn't be read | — | not started | review finding (R-2, F-3) | — |
+| SEC-09 | P2 | Use the stronger Tailscale check (`tailscale status` Running and the socket's local address is one of this machine's Tailscale IPs) for manual connects too, not only automatic reconnects; today manual connects still treat any 100.64/10 peer as a Tailscale machine (E-2) | Same check and tests as WI-003, fail closed | not started | design note (WI-003 02-design.md) | — |
 | REL-01 | P1 | Harden `build.yml`: pin actions by commit, a top-level `permissions: contents: read` (write only where the release job needs it), `persist-credentials: false` in jobs that later hold signing secrets | All `uses:` pinned with a version comment; least-privilege token; no persisted credentials (from the WI-002 security review) | implemented | — | branch `chore/backlog-and-rel-01`: every `uses:` in `build.yml` pinned to the commit its major tag pointed at (same code as before), top-level `permissions: contents: read`, `persist-credentials: false` on every checkout; `checks.yml` already was. The release job can only be exercised by a tag; independent security review PASS (L-1: `dtolnay/rust-toolchain` is pinned to the `stable` branch head, so Rust itself still floats) |
 | REL-04 | P3 | Build Linux in CI | A Linux job builds the AppImage/deb so the Linux icon and app are checked (owner accepted Linux untested in WI-002) | not started | — | — |
 | REL-02 | P2 | Dependency licence and advisory checks in CI | `cargo deny` or equivalent, `npm audit` policy | not started | — | — |
@@ -36,7 +37,7 @@ checked. Evidence names tests, commands or work items.
 | CORE-02 | P1 | Aliases used everywhere; probes respect custom ports; host/port validation | not started |
 | CORE-03 | P1 | Discovery updates without jitter or focus loss; stale status expires | not started |
 | CORE-04 | P0 | Connection diagnostics: staged evidence (Tailscale, peer, direct/relay, port, auth, certificate) and next steps; safe export | not started |
-| CORE-05 | P0 | Automatic reconnect: bounded backoff, cancellable, no retry on bad credentials or a refused identity | not started |
+| CORE-05 | P0 | Automatic reconnect: bounded backoff, cancellable, no retry on bad credentials or a refused identity | in progress (WI-003, branch `wi-003-automatic-reconnect`) |
 | UX-02 | P1 | Device workspace: favorites, recent, groups, grid/list, filters, keyboard | not started |
 | UX-03 | P1 | Onboarding: Tailscale state, host setup per OS, first-frame activation | not started |
 | UX-04 | P1 | Session toolbar: pin, quality, clipboard and transfer controls, discoverable shortcuts | not started |
@@ -44,6 +45,9 @@ checked. Evidence names tests, commands or work items.
 | UX-06 | P1 | Accessibility basics app-wide: `:focus-visible` ring on every control, `prefers-reduced-motion` for dialog/overlay/spinner animations, live region for toasts, Dark primary-button text contrast (white on `#6d8bff` is 3.1:1); fold into WI-002 (from WI-001 UX review) | merged (WI-002, #10; released in v0.5.0) |
 | UX-07 | P3 | macOS menu-bar template glyph (app mark as a one-colour template image) instead of the colour tile (from WI-002 UX review) | not started |
 | UX-08 | P3 | Categorical colours for tags or groups at the status lightness band, if UX-02 needs them (from WI-002 UX review) | not started |
+| UX-09 | P2 | Phones: check the session as soon as the app returns to the foreground instead of waiting up to 27 s on a frozen screen (from WI-003 UX review) | not started |
+| UX-10 | P2 | After a failed password, offer "Log in…" to type it again instead of only Reconnect, which resends the same one (from WI-003 UX review) | not started |
+| UX-11 | P3 | Desktop toolbar overflows a 375 px window when the phone layout is off (pre-existing; found in WI-003 UX verify) | not started |
 | SEC-06 | P1 | Clipboard policy (off / manual / both ways); hide vs remove vs forget credentials | not started |
 
 ## Expansion

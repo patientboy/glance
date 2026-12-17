@@ -8,6 +8,7 @@ import { keysymFor } from "./keys";
 import { initTouch } from "./touch";
 import { initSoftKeyboard } from "./softkbd";
 import { initSettings } from "./settings";
+import * as rc from "./reconnect";
 import "./style.css";
 
 type Peer = { name: string; dnsName: string; ip: string; os: string; online: boolean };
@@ -499,6 +500,25 @@ type Tab = {
   view: typeof view;
   cursor: CursorRaw | null;
   stats: string;
+  /** Automatic reconnect in progress or ended (null while connected or never dropped). */
+  retry: Retry | null;
+  /** Automatic tries made since the session last stayed up for 60 s (FR-4). */
+  tries: number;
+  /** When the current (or last) session started, for the 60 s reset. */
+  connectedAt: number | null;
+  /** Last immediate try on coming back online / to the foreground (5 s guard). */
+  resumedAt: number | null;
+};
+/** One tab's automatic reconnect (WI-003). Rust decides what's retryable and enforces Q1. */
+type Retry = {
+  phase: rc.Phase;
+  /** When the next try is due (waiting). */
+  dueAt: number;
+  timer: number;
+  /** The last failure, as Rust reported it. */
+  last: { kind: string; message: string };
+  /** Keys are ignored until then (UX-4). */
+  graceUntil: number;
 };
 const tabs: Tab[] = [];
 /** The tab on show, or null while the machine list is shown. */
@@ -521,11 +541,18 @@ function newTab(t: Target): Tab {
     view: viewFor(t.host),
     cursor: null,
     stats: "",
+    retry: null,
+    tries: 0,
+    connectedAt: null,
+    resumedAt: null,
   };
 }
 
-/** Connects a new tab, or reconnects `tab`. */
-async function startSession(t: Target, username: string, password: string, q: Quality, tab?: Tab, answer: Answer = {}) {
+/**
+ * Connects a new tab, or reconnects `tab`. `automatic`: a try of the automatic reconnect, which
+ * carries no approval (Rust drops any anyway, F-8) and keeps what the tab last connected with.
+ */
+async function startSession(t: Target, username: string, password: string, q: Quality, tab?: Tab, answer: Answer = {}, automatic = false) {
   const s = tab ?? newTab(t);
   const my = ++s.gen;
   const channel = new Channel<ArrayBuffer | number[]>();
@@ -535,25 +562,45 @@ async function startSession(t: Target, username: string, password: string, q: Qu
     if (s === active) onEvent(buf);
     else onBackgroundEvent(s, buf);
   };
-  await invoke("connect", {
-    sid: s.sid,
-    opts: { host: t.host, port: t.port, username, password, quality: q, trust: answer.trust ?? null, unverified: answer.unverified ?? null },
-    onEvent: channel,
-  });
+  const opts = automatic
+    ? { host: t.host, port: t.port, username, password, quality: q, trust: null, unverified: null, automatic: true }
+    : { host: t.host, port: t.port, username, password, quality: q, trust: answer.trust ?? null, unverified: answer.unverified ?? null };
+  try {
+    await invoke("connect", { sid: s.sid, opts, onEvent: channel });
+  } catch (e) {
+    // A first connect that failed never becomes a tab: Rust forgets its record too.
+    if (!tab) invoke("disconnect", { sid: s.sid }).catch(() => {});
+    throw e;
+  }
+  // Closed, stopped or superseded meanwhile: Rust has dropped it; so does the page.
+  if (s.gone || my !== s.gen) throw CANCELLED;
   // Only after it worked: Reconnect may answer the same warning again, never "remember" it.
-  s.lastConnect = { username, password, quality: q, login: answer.unverified?.login };
+  // An automatic try answered nothing, so the tab keeps the answer it had.
+  if (!automatic) s.lastConnect = { username, password, quality: q, login: answer.unverified?.login };
   s.connected = true;
   s.closed = null;
+  s.connectedAt = Date.now();
+  if (!automatic) s.tries = 0; // a person connected: the count starts again
+  const wasRetrying = s.retry !== null;
+  clearRetry(s);
   if (!tab) {
     tabs.push(s);
     switchTo(s);
   } else if (s === active) {
     inSession = true;
+    const focusWasInCard = $("overlay").contains(document.activeElement);
     hideOverlay();
+    if (focusWasInCard) canvas.focus();
+    if (automatic && wasRetrying) announce(`Reconnected to ${t.label}.`);
     invoke("push_clipboard", { sid: s.sid });
     renderTabs();
+  } else {
+    renderTabs(); // a background tab came back: silent
   }
 }
+
+/** A try that the tab no longer wants (closed, stopped, a newer one started). */
+const CANCELLED: ConnectError = { kind: "cancelled", retryable: false, message: "Cancelled." };
 
 /** Saves the shown tab's state into it, before another one is shown. */
 function stash(t: Tab) {
@@ -600,12 +647,14 @@ function switchTo(t: Tab) {
     cursorRaw = null;
     lastCursor = null;
   }
-  if (t.closed !== null) showOverlay("Disconnected", t.closed, false);
-  else hideOverlay();
   appWindow.setTitle(`${t.target.label} · Glance`).catch(() => {});
   if (inSession) invoke("push_clipboard", { sid: t.sid });
   showToolbar();
   canvas.focus();
+  // A tab that dropped shows its card (mid-retry: focus on Stop, keys ignored for a moment).
+  if (t.retry) t.retry.graceUntil = Date.now() + rc.KEY_GRACE_MS;
+  if (t.closed !== null || t.retry) renderOverlay(t, true);
+  else hideOverlay();
 }
 
 /** Shows the machine list, keeping open tabs connected (the + button). */
@@ -630,6 +679,7 @@ async function closeTab(t: Tab) {
   if (i < 0) return;
   if (t === active) releaseAllKeys();
   t.gone = true;
+  clearRetry(t); // no further try starts; Rust cancels one in flight on disconnect
   tabs.splice(i, 1);
   invoke("disconnect", { sid: t.sid });
   if (t !== active) {
@@ -665,6 +715,10 @@ function stepTab(dir: number) {
 }
 
 const X_ICON = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="1.1"><line x1="2" y1="2" x2="10" y2="10"/><line x1="10" y1="2" x2="2" y2="10"/></svg>';
+/** Reconnecting (two opposed arcs; never animated). Not the one-arc refresh glyph. */
+const SYNC_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><path d="M19.5 10.5A7.5 7.5 0 0 0 6.2 6.8L4.5 8.5"/><path d="M4.5 4v4.5H9"/><path d="M4.5 13.5a7.5 7.5 0 0 0 13.3 3.7l1.7-1.7"/><path d="M19.5 20v-4.5H15"/></svg>';
+/** Needs the person (the warning triangle of the identity dialogs). */
+const WARN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2"><path d="M10.9 4.91Q12 3 13.1 4.91L20.4 17.59Q21.5 19.5 19.3 19.5L4.7 19.5Q2.5 19.5 3.6 17.59Z"/><line x1="12" y1="9.5" x2="12" y2="13"/><path d="M12 16.5h.01"/></svg>';
 function renderTabs() {
   document.documentElement.classList.toggle("tabbed", !plat.mobile && tabs.length > 0);
   $("tabs").replaceChildren(
@@ -672,9 +726,25 @@ function renderTabs() {
       const b = document.createElement("div");
       b.className = "tab";
       b.classList.toggle("active", t === active);
-      b.classList.toggle("off", !t.connected);
-      b.title = t.connected ? `${t.target.label} (${t.target.host})` : `${t.target.label}: disconnected`;
-      b.innerHTML = `<span class="tab-icon">${iconFor(t.target.os)}</span><span class="tab-name"></span><button type="button" class="tab-x" title="Disconnect" tabindex="-1">${X_ICON}</button>`;
+      // Status is a glyph and a tooltip, never colour alone (UX-6).
+      const phase = t.connected ? null : t.retry?.phase;
+      const retrying = rc.isLooping(phase);
+      const ask = phase === "check";
+      b.classList.toggle("retrying", retrying);
+      b.classList.toggle("ask", ask);
+      b.classList.toggle("off", !t.connected && !retrying && !ask);
+      const label = t.target.label;
+      b.title = t.connected
+        ? `${label} (${t.target.host})`
+        : phase === "offline"
+          ? `${label}: waiting for a network connection`
+          : retrying
+            ? `${label}: reconnecting (try ${Math.min(t.tries + (phase === "trying" ? 0 : 1), rc.MAX_TRIES)} of ${rc.MAX_TRIES})`
+            : ask
+              ? `${label}: check before reconnecting`
+              : `${label}: disconnected`;
+      const icon = retrying ? SYNC_ICON : ask ? WARN_ICON : iconFor(t.target.os);
+      b.innerHTML = `<span class="tab-icon">${icon}</span><span class="tab-name"></span><button type="button" class="tab-x" title="Disconnect" tabindex="-1">${X_ICON}</button>`;
       b.querySelector(".tab-name")!.textContent = t.target.label;
       b.addEventListener("mousedown", (e) => {
         if (e.button === 0 && !(e.target as HTMLElement).closest(".tab-x")) switchTo(t);
@@ -722,15 +792,46 @@ function onEvent(buf: ArrayBuffer) {
     case 5: // CLOSED
       inSession = false;
       releaseAllKeys();
-      if (active) {
-        active.connected = false;
-        active.closed = utf8.decode(new Uint8Array(buf, 1));
-        renderTabs();
-      }
-      showOverlay("Disconnected", utf8.decode(new Uint8Array(buf, 1)), false);
+      if (active) sessionClosed(active, buf);
       break;
   }
 }
+
+/** `CLOSED` = [5][retryable][kind][reason]: Rust decided whether it is retryable. */
+function sessionClosed(t: Tab, buf: ArrayBuffer) {
+  const bytes = new Uint8Array(buf);
+  const retryable = bytes[1] === 1;
+  const reason = utf8.decode(bytes.subarray(3));
+  t.connected = false;
+  t.closed = reason;
+  if (retryable && t.lastConnect && rc.MAX_TRIES > 0) {
+    startRetry(t, { kind: KIND_NAMES[bytes[2]] ?? "other", message: reason });
+  } else {
+    clearRetry(t);
+    renderTabs();
+    if (t === active) renderOverlay(t, true);
+  }
+}
+
+/** `FailKind` bytes (rfb/mod.rs). Only for display decisions: `retryable` comes from Rust. */
+const KIND_NAMES: Record<number, string> = {
+  0: "other",
+  1: "unreachable",
+  2: "dropped",
+  3: "closed",
+  4: "loginTimeout",
+  5: "silent",
+  10: "loginFailed",
+  11: "untrusted",
+  12: "unverified",
+  13: "downgrade",
+  14: "refused",
+  15: "tampered",
+  16: "needsLogin",
+  17: "protocol",
+  20: "cancelled",
+  21: "notResumable",
+};
 
 /** Keeps a tab in the background up to date, so it's current when shown. */
 function onBackgroundEvent(t: Tab, buf: ArrayBuffer) {
@@ -763,9 +864,7 @@ function onBackgroundEvent(t: Tab, buf: ArrayBuffer) {
       t.stats = statsText(t.fbW, t.fbH, dv.getUint32(1, true), dv.getUint32(5, true));
       break;
     case 5:
-      t.connected = false;
-      t.closed = utf8.decode(new Uint8Array(buf, 1));
-      renderTabs();
+      sessionClosed(t, buf);
       break;
   }
 }
@@ -1007,9 +1106,37 @@ function releaseAllKeys() {
   held.clear();
 }
 
+/**
+ * Keys on the session card while a tab is reconnecting (UX-4): Escape is Stop (only while
+ * retrying, never Back); for 1 s after the card appears, and for auto-repeat, keyboard
+ * activation and Escape are ignored so typing meant for the remote doesn't press anything.
+ * Returns true when the key was dealt with.
+ */
+function overlayKey(e: KeyboardEvent): boolean {
+  const t = active;
+  const r = t?.retry;
+  if (!t || !r || inSession || $("overlay").classList.contains("hidden")) return false;
+  if (document.querySelector("dialog[open]") || document.querySelector(".menu")) return false;
+  const activating = e.key === "Escape" || e.key === "Enter" || e.key === " " || e.key === "Spacebar";
+  if (!activating) return false;
+  if (e.repeat || Date.now() < r.graceUntil) {
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+  if (e.type === "keydown" && e.key === "Escape" && rc.isLooping(r.phase)) {
+    e.preventDefault();
+    e.stopPropagation();
+    stopRetry(t);
+    return true;
+  }
+  return false;
+}
+
 window.addEventListener(
   "keydown",
   (e) => {
+    if (overlayKey(e)) return;
     if (!inSession || document.querySelector("dialog[open]") || soft.owns(e)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1031,6 +1158,7 @@ window.addEventListener(
 window.addEventListener(
   "keyup",
   (e) => {
+    if (overlayKey(e)) return;
     if (!inSession || document.querySelector("dialog[open]") || soft.owns(e)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1165,27 +1293,289 @@ $("tb-screen").addEventListener("click", () => {
 });
 $("tb-help").addEventListener("click", openShortcuts);
 
-function showOverlay(title: string, msg: string, busy: boolean) {
+// ───────────────────────── Session card and automatic reconnect (WI-003) ─────────────────────────
+
+/** One state of the session card: every part is set together (UX-1). */
+type Card = {
+  icon: "spin" | "warn" | "none";
+  title: string;
+  msg: string;
+  /** The reason line; null hides it. */
+  detail: string | null;
+  /** Visible buttons, in order Stop, Reconnect now, Back, Reconnect. */
+  buttons: ("stop" | "now" | "back" | "retry")[];
+  nowDisabled?: boolean;
+  /** The button that takes focus on entering this state. */
+  focus?: "stop" | "retry";
+};
+
+function setOverlay(c: Card, enter: boolean) {
+  const wasHidden = $("overlay").classList.contains("hidden");
   $("overlay").classList.remove("hidden");
-  $("overlay-title").textContent = title;
-  $("overlay-msg").textContent = msg;
-  $("overlay-spin").classList.toggle("hidden", !busy);
-  $("overlay-actions").classList.toggle("hidden", busy);
+  $("overlay-spin").classList.toggle("hidden", c.icon !== "spin");
+  $("overlay-warn").classList.toggle("hidden", c.icon !== "warn");
+  $("overlay-title").textContent = c.title;
+  $("overlay-msg").textContent = c.msg;
+  const detail = $("overlay-detail");
+  detail.textContent = c.detail ?? "";
+  detail.classList.toggle("hidden", !c.detail);
+  document.querySelector(".overlay-card")!.classList.toggle("no-detail", !c.detail);
+  $("overlay-actions").classList.toggle("hidden", c.buttons.length === 0);
+  for (const b of ["stop", "now", "back", "retry"] as const) $(`overlay-${b}`).classList.toggle("hidden", !c.buttons.includes(b));
+  const now = $<HTMLButtonElement>("overlay-now");
+  if (c.nowDisabled && document.activeElement === now) $("overlay-stop").focus();
+  now.disabled = !!c.nowDisabled;
+  // The phone's keyboard would cover the buttons.
+  if (wasHidden) soft.hide();
+  // Focus moves only on entering a state, only with no dialog or menu open.
+  if (enter && c.focus && !document.querySelector("dialog[open]") && !document.querySelector(".menu")) {
+    $(`overlay-${c.focus}`).focus();
+  }
 }
 function hideOverlay() {
   $("overlay").classList.add("hidden");
 }
 
+/** Says a phase change once to screen readers (UX-5); never a countdown. Shown tab only. */
+function announce(text: string) {
+  const live = $("toast-live");
+  live.textContent = "";
+  requestAnimationFrame(() => (live.textContent = text));
+}
+
+/** The card for a tab that isn't connected (the States table in 02-design / 04-ux-review). */
+function cardFor(t: Tab): Card {
+  const m = t.target.label;
+  const r = t.retry;
+  const reason = r?.last.message ?? t.closed ?? "";
+  const end: Card["buttons"] = ["back", "retry"];
+  switch (r?.phase) {
+    case "waiting":
+      return {
+        icon: "spin",
+        title: `Connection to ${m} lost`,
+        msg: `Reconnecting in ${rc.secondsLeft(r.dueAt, Date.now())} s (try ${t.tries + 1} of ${rc.MAX_TRIES})`,
+        detail: reason,
+        buttons: ["stop", "now"],
+        focus: "stop",
+      };
+    case "trying":
+      return {
+        icon: "spin",
+        title: `Connection to ${m} lost`,
+        msg: `Reconnecting… (try ${t.tries} of ${rc.MAX_TRIES})`,
+        detail: reason,
+        buttons: ["stop", "now"],
+        nowDisabled: true,
+        focus: "stop",
+      };
+    case "offline":
+      return {
+        icon: "none",
+        title: `Connection to ${m} lost`,
+        msg: "Waiting for a network connection.",
+        detail: "Glance will reconnect when you're back online.",
+        buttons: ["stop", "now"],
+        focus: "stop",
+      };
+    case "stopped":
+      return { icon: "none", title: "Disconnected", msg: "Reconnecting stopped.", detail: reason, buttons: end, focus: "retry" };
+    case "gaveUp":
+      return { icon: "none", title: "Couldn't reconnect", msg: `Glance tried ${rc.MAX_TRIES} times.`, detail: reason, buttons: end, focus: "retry" };
+    case "check":
+      return r.last.kind === "untrusted"
+        ? {
+            icon: "warn",
+            title: "Check before reconnecting",
+            msg: `${m} has a new or changed server identity, so Glance stopped reconnecting. Nothing was sent.`,
+            detail: "Press Reconnect to review it.",
+            buttons: end,
+            focus: "retry",
+          }
+        : {
+            icon: "warn",
+            title: "Check before reconnecting",
+            msg: `Glance didn't send your password automatically, because ${m} uses a login it can't check.`,
+            detail: "Press Reconnect to choose whether to send it.",
+            buttons: end,
+            focus: "retry",
+          };
+    case "failed":
+      return { icon: "none", title: "Couldn't reconnect", msg: reason, detail: null, buttons: end, focus: "retry" };
+    default:
+      // A drop that isn't retryable: as before.
+      return { icon: "none", title: "Disconnected", msg: reason, detail: null, buttons: end, focus: "retry" };
+  }
+}
+
+/** Shows `t`'s card if it is the shown tab. `enter`: a new state (focus may move). */
+function renderOverlay(t: Tab, enter = false) {
+  if (t !== active || t.connected) return;
+  setOverlay(cardFor(t), enter);
+  syncCountdown();
+}
+
+/** One clock for the shown tab's countdown text; runs only while it is waiting. */
+let countdown = 0;
+function syncCountdown() {
+  const waiting = active?.retry?.phase === "waiting" && !$("overlay").classList.contains("hidden");
+  if (waiting && !countdown) {
+    countdown = window.setInterval(() => {
+      if (active?.retry?.phase === "waiting") $("overlay-msg").textContent = cardFor(active).msg;
+      else syncCountdown();
+    }, 250);
+  } else if (!waiting && countdown) {
+    clearInterval(countdown);
+    countdown = 0;
+  }
+}
+
+/** Not reconnecting by itself (now) or able to: the timer is gone. */
+function clearRetry(t: Tab) {
+  if (t.retry) clearTimeout(t.retry.timer);
+  t.retry = null;
+  if (t === active) syncCountdown();
+}
+
+/** Nothing may be tried now: no network, or a phone app in the background (FR-10). */
+function mustPause() {
+  return !navigator.onLine || (plat.mobile && document.hidden);
+}
+
+/** Moves a tab to a phase, updating its card, tab and announcements. */
+function setPhase(t: Tab, phase: rc.Phase) {
+  const r = t.retry!;
+  const before = r.phase;
+  r.phase = phase;
+  renderTabs();
+  if (t === active) {
+    // Waiting and trying are one state for focus; anything else is entered.
+    const same = rc.isLooping(before) && rc.isLooping(phase) && before !== "offline" && phase !== "offline";
+    renderOverlay(t, !same);
+    const m = t.target.label;
+    if (phase === "offline" && before !== "offline") announce("Waiting for a network connection.");
+    if (phase === "gaveUp" || phase === "failed") announce(`Couldn't reconnect to ${m}. ${r.last.message}`);
+    if (phase === "check") announce(`Check before reconnecting. ${cardFor(t).msg}`);
+  } else {
+    // A background tab raises a toast only when it needs the person (UX-6).
+    const m = t.target.label;
+    if (phase === "gaveUp" || phase === "failed") toast(`Couldn't reconnect to ${m}.`, "err", 7000);
+    if (phase === "check") toast(`${m} needs you to check something before it can reconnect.`, "", 7000);
+  }
+}
+
+/** A connected tab dropped for a reason Rust says is retryable (FR-1). */
+function startRetry(t: Tab, last: { kind: string; message: string }) {
+  clearRetry(t);
+  t.tries = rc.triesAfterDrop(t.tries, t.connectedAt, Date.now());
+  t.retry = { phase: "stopped", dueAt: 0, timer: 0, last, graceUntil: Date.now() + rc.KEY_GRACE_MS };
+  if (t === active) announce(`Connection to ${t.target.label} lost. Reconnecting.`);
+  schedule(t);
+}
+
+/** The next wait, or the end of the budget, or a pause. */
+function schedule(t: Tab) {
+  const r = t.retry;
+  if (!r || t.gone) return;
+  clearTimeout(r.timer);
+  if (t.tries >= rc.MAX_TRIES) return setPhase(t, "gaveUp");
+  if (mustPause()) return setPhase(t, "offline");
+  const wait = rc.waitBefore(t.tries + 1);
+  r.dueAt = Date.now() + wait;
+  r.timer = window.setTimeout(() => tryNow(t), wait);
+  setPhase(t, "waiting");
+}
+
+/**
+ * One automatic try: `connect` with `automatic: true` and no approvals; never `withTrust`, so
+ * no dialog opens and a question stops the loop (F-8, SEC-9).
+ */
+async function tryNow(t: Tab) {
+  const r = t.retry;
+  if (!r || t.gone || !t.lastConnect || r.phase === "trying") return;
+  clearTimeout(r.timer);
+  t.tries++;
+  setPhase(t, "trying");
+  const { username, password, quality } = t.lastConnect;
+  try {
+    await startSession(t.target, username, password, quality, t, {}, true);
+  } catch (err) {
+    // Stopped, closed or replaced meanwhile: this try's result no longer matters.
+    if (t.gone || t.retry !== r || (r.phase as rc.Phase) !== "trying") return;
+    const e = connectError(err);
+    r.last = { kind: e.kind, message: e.message };
+    const next = rc.afterFailure(t.tries, e);
+    if (next === "waiting") schedule(t);
+    else setPhase(t, next);
+  }
+}
+
+/** Stop / Escape: no further try, the one in flight is cancelled (Rust drops it). */
+function stopRetry(t: Tab) {
+  const r = t.retry;
+  if (!r || !rc.isLooping(r.phase)) return;
+  clearTimeout(r.timer);
+  t.gen++; // events and results of the try in flight are ignored
+  invoke("disconnect", { sid: t.sid });
+  setPhase(t, "stopped");
+}
+
+/** Back online, or a phone app back in the foreground: dropped tabs try at once (FR-10). */
+function resumeRetries() {
+  if (mustPause()) return;
+  const now = Date.now();
+  for (const t of tabs) {
+    const p = t.retry?.phase;
+    if (p !== "offline" && p !== "waiting") continue;
+    if (!rc.mayResume(t.resumedAt, now)) {
+      if (p === "offline") schedule(t);
+      continue;
+    }
+    t.resumedAt = now;
+    t.tries = 0; // the schedule restarts; Rust's 8-send cap still bounds it
+    tryNow(t);
+  }
+}
+/** Offline, or a phone app sent to the background: waiting tabs pause, keeping their count. */
+function pauseRetries() {
+  if (!mustPause()) return;
+  for (const t of tabs) {
+    if (t.retry?.phase !== "waiting") continue;
+    clearTimeout(t.retry.timer);
+    setPhase(t, "offline");
+  }
+}
+window.addEventListener("online", resumeRetries);
+window.addEventListener("offline", pauseRetries);
+document.addEventListener("visibilitychange", () => {
+  if (!plat.mobile) return;
+  if (document.hidden) pauseRetries();
+  else resumeRetries();
+});
+
+$("overlay-stop").addEventListener("click", () => active && stopRetry(active));
+$("overlay-now").addEventListener("click", () => {
+  const t = active;
+  if (t?.retry && rc.isLooping(t.retry.phase)) {
+    if (t.tries >= rc.MAX_TRIES) return setPhase(t, "gaveUp");
+    tryNow(t);
+  }
+});
 $("overlay-back").addEventListener("click", endSession);
+// Manual Reconnect, as before WI-003 (it may answer this tab's earlier warning again).
 $("overlay-retry").addEventListener("click", async () => {
   const tab = active;
   if (!tab?.lastConnect) return;
+  clearRetry(tab);
+  renderTabs();
   const { username, password, quality: q, login } = tab.lastConnect;
-  showOverlay("Reconnecting…", tab.target.label, true);
+  setOverlay({ icon: "spin", title: "Reconnecting…", msg: tab.target.label, detail: null, buttons: [] }, false);
   try {
     await withTrust(tab.target, (answer) => startSession(tab.target, username, password, q, tab, answer), login);
   } catch (err) {
-    if (active === tab) showOverlay("Couldn't reconnect", errText(err), false);
+    if (active === tab && !tab.gone && !tab.connected) {
+      setOverlay({ icon: "none", title: "Couldn't reconnect", msg: errText(err), detail: null, buttons: ["back", "retry"], focus: "retry" }, true);
+    }
   }
 });
 
@@ -1195,8 +1585,23 @@ $("overlay-retry").addEventListener("click", async () => {
 type Untrusted = { endpoint: string; kind: "tls" | "rsa"; fingerprint: string; previous: string | null };
 const TRUST_MARKER = "UNTRUSTED_SERVER ";
 
-/** An error as a person should read it (Rust errors arrive as strings, ours as Errors). */
+/** `connect`'s error: Rust's kind and whether it may be retried, and the words for the person. */
+type ConnectError = { kind: string; retryable: boolean; message: string };
+
+function isConnectError(err: unknown): err is ConnectError {
+  const e = err as ConnectError | null;
+  return typeof e === "object" && e !== null && typeof e.kind === "string" && typeof e.message === "string";
+}
+
+/** Any error as a `ConnectError` (ours and other commands' are never retryable). */
+function connectError(err: unknown): ConnectError {
+  if (isConnectError(err)) return { kind: err.kind, retryable: err.retryable === true, message: err.message };
+  return { kind: "other", retryable: false, message: errText(err) };
+}
+
+/** An error as a person should read it (`connect` errors are objects, other commands' strings). */
 function errText(err: unknown) {
+  if (isConnectError(err)) return err.message;
   return err instanceof Error ? err.message : String(err);
 }
 
@@ -1206,7 +1611,9 @@ function errText(err: unknown) {
  * able to pass for the question. Rust also accepts an approval only for the identity it offered.
  */
 function untrustedFrom(err: unknown): Untrusted | null {
-  const s = errText(err);
+  // Only with Rust's kind for it, as well as the marker leading the text.
+  if (!isConnectError(err) || err.kind !== "untrusted") return null;
+  const s = err.message;
   if (!s.startsWith(TRUST_MARKER)) return null;
   try {
     const u = JSON.parse(s.slice(TRUST_MARKER.length)) as Untrusted;
@@ -1270,7 +1677,8 @@ const LOGIN_MARKER = "UNVERIFIED_LOGIN ";
 
 /** As strict as `untrustedFrom`: only an error that *is* the marker counts. */
 function unverifiedFrom(err: unknown): Unverified | null {
-  const s = errText(err);
+  if (!isConnectError(err) || err.kind !== "unverified") return null;
+  const s = err.message;
   if (!s.startsWith(LOGIN_MARKER)) return null;
   try {
     const u = JSON.parse(s.slice(LOGIN_MARKER.length)) as Unverified;

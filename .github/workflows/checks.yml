@@ -38,6 +38,9 @@ jobs:
         run: npm run check:style
       - name: Style check tests
         run: npm run test:style
+      # The automatic reconnect schedule (WI-003): plain Node, no dependency.
+      - name: Reconnect schedule tests
+        run: npm run test:reconnect
       - name: Frontend build
         run: npm run build
 

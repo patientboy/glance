@@ -29,11 +29,13 @@ use tokio::task::AbortHandle;
 
 use super::io::Rd;
 use super::trust::{self, Kind};
-use super::{auth, BoxR, BoxW};
+use super::{auth, fail, BoxR, BoxW, FailKind, Phase};
 
 /// Who the app expects to be talking to: the endpoint (`host:port`) the identity is remembered
 /// under, and the fingerprint the person has just approved, if any.
 pub struct Expect<'a> {
+    /// How far the login got (password sent, stream tampered with).
+    pub phase: Arc<Phase>,
     pub endpoint: &'a str,
     pub approved: Option<&'a str>,
 }
@@ -122,24 +124,40 @@ fn bump(nonce: &mut [u8; 16]) {
 }
 
 /// Encrypted messages are `[len u16][ciphertext][tag 16]`, with the length as associated data.
-async fn decrypt_pump(raw: BoxR, mut out: tokio::io::WriteHalf<tokio::io::DuplexStream>, c: Cipher) -> Result<()> {
+async fn decrypt_pump(raw: BoxR, mut out: tokio::io::WriteHalf<tokio::io::DuplexStream>, c: Cipher, phase: Arc<Phase>) -> Result<()> {
     let mut raw = BufReader::with_capacity(1 << 17, raw);
     let mut nonce = [0u8; 16];
-    loop {
-        let len = match raw.read_u16().await {
-            Ok(n) => n,
-            Err(_) => break,
-        };
-        let mut buf = vec![0u8; len as usize];
-        raw.read_exact(&mut buf).await?;
-        let mut tag = [0u8; 16];
-        raw.read_exact(&mut tag).await?;
-        c.open(&nonce, &len.to_be_bytes(), &mut buf, &tag)?;
-        bump(&mut nonce);
-        out.write_all(&buf).await?;
+    let res: Result<()> = async {
+        loop {
+            // A close between messages is a clean end; any other failure of the socket is
+            // recorded (before the plaintext side closes), so the end reads as a lost connection.
+            let lost = |e: std::io::Error| {
+                phase.mark_lost();
+                e
+            };
+            let len = match raw.read_u16().await {
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+                Err(e) => return Err(lost(e).into()),
+            };
+            let mut buf = vec![0u8; len as usize];
+            raw.read_exact(&mut buf).await.map_err(lost)?;
+            let mut tag = [0u8; 16];
+            raw.read_exact(&mut tag).await.map_err(lost)?;
+            if let Err(e) = c.open(&nonce, &len.to_be_bytes(), &mut buf, &tag) {
+                // Recorded before the plaintext side closes, so the end reads as tampering.
+                phase.mark_tampered();
+                return Err(e);
+            }
+            bump(&mut nonce);
+            out.write_all(&buf).await?;
+        }
     }
+    .await;
+    // Always closes the plaintext side, so the reader sees the end (it used to wait forever
+    // after a bad tag or a broken frame).
     let _ = out.shutdown().await;
-    Ok(())
+    res
 }
 
 async fn encrypt_pump(mut input: tokio::io::ReadHalf<tokio::io::DuplexStream>, mut raw: BoxW, c: Cipher) -> Result<()> {
@@ -166,14 +184,14 @@ async fn encrypt_pump(mut input: tokio::io::ReadHalf<tokio::io::DuplexStream>, m
 }
 
 /// Runs the AES-EAX framing in two background tasks and hands back plain streams.
-fn aes_pipe(rd: Rd<BoxR>, w: BoxW, in_key: &[u8], out_key: &[u8]) -> Upgraded {
+fn aes_pipe(rd: Rd<BoxR>, w: BoxW, in_key: &[u8], out_key: &[u8], phase: Arc<Phase>) -> Upgraded {
     let (raw_r, total) = chain(rd);
     let (app, pump) = tokio::io::duplex(1 << 20);
     let (app_r, app_w) = tokio::io::split(app);
     let (pump_r, pump_w) = tokio::io::split(pump);
     let (ci, co) = (Cipher::new(in_key), Cipher::new(out_key));
     let t1 = tokio::spawn(async move {
-        let _ = decrypt_pump(raw_r, pump_w, ci).await;
+        let _ = decrypt_pump(raw_r, pump_w, ci, phase).await;
     });
     let t2 = tokio::spawn(async move {
         let _ = encrypt_pump(pump_r, w, co).await;
@@ -241,15 +259,15 @@ pub async fn rsa_aes(mut rd: Rd<BoxR>, mut w: BoxW, kind: u8, user: &str, pass: 
 
     let in_key = hash(wide, &[&client_random, &server_random]);
     let out_key = hash(wide, &[&server_random, &client_random]);
-    let mut up = aes_pipe(rd, w, &in_key[..key_bytes], &out_key[..key_bytes]);
+    let mut up = aes_pipe(rd, w, &in_key[..key_bytes], &out_key[..key_bytes], expect.phase.clone());
 
     // Both sides prove they saw the same two public keys.
     up.w.write_all(&hash(wide, &[&client_msg, &server_msg])).await?;
     up.w.flush().await?;
-    let expect = hash(wide, &[&server_msg, &client_msg]);
-    let got = up.rd.bytes(expect.len()).await?;
-    if got != expect {
-        bail!("The server's key check failed. Someone may be intercepting the connection.");
+    let want = hash(wide, &[&server_msg, &client_msg]);
+    let got = up.rd.bytes(want.len()).await?;
+    if got != want {
+        return Err(fail(FailKind::Tampered, "The server's key check failed. Someone may be intercepting the connection."));
     }
 
     // 1 = username + password, 2 = password only.
@@ -267,6 +285,7 @@ pub async fn rsa_aes(mut rd: Rd<BoxR>, mut w: BoxW, kind: u8, user: &str, pass: 
     let p = &pass.as_bytes()[..pass.len().min(255)];
     creds.push(p.len() as u8);
     creds.extend(p);
+    expect.phase.mark_sent();
     up.w.write_all(&creds).await?;
     up.w.flush().await?;
     Ok(up)
@@ -348,7 +367,7 @@ pub async fn vencrypt(mut rd: Rd<BoxR>, mut w: BoxW, host: &str, user: &str, pas
     } else if has(X509_NONE) {
         X509_NONE
     } else if has(X509_VNC) || has(X509_PLAIN) {
-        bail!("This server needs a password.")
+        return Err(fail(FailKind::NeedsLogin, "This server needs a password."));
     } else {
         bail!(
             "This server only offers encrypted logins Glance doesn't support yet (VeNCrypt {subtypes:?}). \
@@ -383,6 +402,7 @@ pub async fn vencrypt(mut rd: Rd<BoxR>, mut w: BoxW, host: &str, user: &str, pas
         X509_VNC => {
             let mut challenge = [0u8; 16];
             rd.fill(&mut challenge).await?;
+            expect.phase.mark_sent();
             w.write_all(&auth::vnc_response(pass, &challenge)).await?;
         }
         X509_PLAIN => {
@@ -390,6 +410,7 @@ pub async fn vencrypt(mut rd: Rd<BoxR>, mut w: BoxW, host: &str, user: &str, pas
             m.extend((pass.len() as u32).to_be_bytes());
             m.extend(user.as_bytes());
             m.extend(pass.as_bytes());
+            expect.phase.mark_sent();
             w.write_all(&m).await?;
         }
         _ => {}
@@ -420,7 +441,7 @@ mod tests {
         });
 
         let rd = Rd::new(Box::new(cr) as BoxR);
-        let expect = Expect { endpoint: ep, approved };
+        let expect = Expect { endpoint: ep, approved, phase: Arc::default() };
         let result = rsa_aes(rd, Box::new(cw), RA2, "pi", "raspberry", &expect).await;
         match result {
             Ok(mut up) => {
@@ -464,7 +485,7 @@ mod tests {
             // Server's keys are the mirror image of the client's.
             let in_key = hash(false, &[&server_random, &client_random]);
             let out_key = hash(false, &[&client_random, &server_random]);
-            let mut up = aes_pipe(rd, Box::new(sw), &in_key[..16], &out_key[..16]);
+            let mut up = aes_pipe(rd, Box::new(sw), &in_key[..16], &out_key[..16], Arc::default());
             up.w.write_all(&hash(false, &[&server_msg, &client_msg])).await.unwrap();
             up.w.write_all(&[1]).await.unwrap(); // username + password
             up.w.flush().await.unwrap();
@@ -476,6 +497,15 @@ mod tests {
             let pl = up.rd.u8().await.unwrap() as usize;
             let pass = up.rd.bytes(pl).await.unwrap();
             assert_eq!((user.as_slice(), pass.as_slice()), (&b"pi"[..], &b"raspberry"[..]));
+            if let Some(how @ (HANG_UP | NO_ANSWER)) = refuse {
+                if how == NO_ANSWER {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                for t in &up.tasks {
+                    t.abort(); // the connection closes without a SecurityResult
+                }
+                return None;
+            }
             match refuse {
                 None => up.w.write_all(&0u32.to_be_bytes()).await.unwrap(), // SecurityResult OK, encrypted
                 Some(reason) => {
@@ -487,6 +517,53 @@ mod tests {
             }
             up.w.flush().await.unwrap();
             Some(up)
+        }
+    }
+
+    /// `serve_rsa` reasons that mean: close after reading the credentials / never answer.
+    const HANG_UP: &str = "\0hang up";
+    const NO_ANSWER: &str = "\0no answer";
+
+    /// SEC-2 (RSA-AES): a server that closes, or never answers, after the credentials doesn't
+    /// get them again: the failure isn't retryable.
+    #[tokio::test]
+    async fn nothing_after_credentials_is_retryable_rsa_aes() {
+        use super::super::{kind_of, start_on_with, ConnectOptions, Limits, Quality};
+        let key = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
+        let ep = trust::endpoint("rsa-after-creds", 5900);
+        trust::pin_for_test(&ep, Kind::Rsa, &trust::fingerprint(&server_msg(&key)));
+        for how in [HANG_UP, NO_ANSWER] {
+            let key = key.clone();
+            let (client, server) = tokio::io::duplex(1 << 16);
+            let (cr, cw) = tokio::io::split(client);
+            let (sr, mut sw) = tokio::io::split(server);
+            let srv = tokio::spawn(async move {
+                sw.write_all(b"RFB 003.008\n").await.unwrap();
+                let mut rd = Rd::new(Box::new(sr) as BoxR);
+                rd.bytes(12).await.unwrap();
+                sw.write_all(&[1, RA2]).await.unwrap();
+                assert_eq!(rd.u8().await.unwrap(), RA2);
+                serve_rsa(key, rd, Box::new(sw), Some(how)).await.is_none()
+            });
+            let opts = ConnectOptions {
+                host: "rsa-after-creds".into(),
+                port: 5900,
+                username: "pi".into(),
+                password: "raspberry".into(),
+                quality: Quality::Balanced,
+                trust: None,
+                unverified: None,
+                automatic: false,
+                tailnet: true,
+                resume: None,
+            };
+            let phase: Arc<Phase> = Arc::default();
+            let limits = Limits { handshake: std::time::Duration::from_millis(500), ..Limits::default() };
+            let res = start_on_with(Box::new(cr), Box::new(cw), opts, Arc::new(|_| {}), Arc::new(|_| {}), Arc::new(|_| {}), phase.clone(), limits).await;
+            let e = res.err().expect("no session");
+            assert!(phase.sent() && !phase.accepted(), "{how:?}");
+            assert_eq!(kind_of(&e), FailKind::LoginFailed, "{how:?}: {e:#}");
+            assert!(srv.await.unwrap(), "the server read the credentials");
         }
     }
 
@@ -521,7 +598,9 @@ mod tests {
                     quality: Quality::Balanced,
                     trust,
                     unverified: None,
+                    automatic: false,
                     tailnet: true,
+                    resume: None,
                 };
                 let sink: Sink = Arc::new(|_| {});
                 let clip: ClipSink = Arc::new(|_| {});
@@ -580,7 +659,7 @@ mod tests {
             Some(login)
         });
         let (cr, cw) = tokio::io::split(client);
-        let expect = Expect { endpoint: ep, approved };
+        let expect = Expect { endpoint: ep, approved, phase: Arc::default() };
         let result = vencrypt(Rd::new(Box::new(cr) as BoxR), Box::new(cw), "vnc", "pi", "raspberry", &expect).await;
         match result {
             Ok(up) => {
@@ -638,5 +717,151 @@ mod tests {
         let other = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
         let err = login(other, ep, None).await.unwrap_err().to_string();
         assert!(err.contains(&format!("\"previous\":\"{fp}\"")), "{err}");
+    }
+
+    /// A message that fails its integrity check ends the stream as `tampered` (not retried),
+    /// not as an ordinary close.
+    #[tokio::test]
+    async fn tampered_stream_is_not_retried() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let (cr, cw) = tokio::io::split(client);
+        let (_sr, mut sw) = tokio::io::split(server);
+        let phase: Arc<Phase> = Arc::default();
+        let key = [7u8; 16];
+        let mut up = aes_pipe(Rd::new(Box::new(cr) as BoxR), Box::new(cw), &key, &key, phase.clone());
+        // One good message, then one whose tag is wrong.
+        let c = Cipher::new(&key);
+        let mut nonce = [0u8; 16];
+        for (i, bad) in [(0u8, false), (1, true)] {
+            let mut body = [i; 4];
+            let len = (body.len() as u16).to_be_bytes();
+            let mut tag = c.seal(&nonce, &len, &mut body).unwrap();
+            bump(&mut nonce);
+            if bad {
+                tag[0] ^= 1;
+            }
+            sw.write_all(&[&len[..], &body, &tag].concat()).await.unwrap();
+        }
+        assert_eq!(up.rd.bytes(4).await.unwrap(), [0; 4]);
+        let err = up.rd.u8().await.unwrap_err();
+        assert!(phase.tampered());
+        let (kind, _) = super::super::end_kind(&Err(err.into()), &phase);
+        assert_eq!(kind, FailKind::Tampered);
+        assert!(!kind.retryable());
+        // During a login the same holds (unless the password was already sent: then it's a
+        // failed login, which isn't retried either).
+        let e = super::super::attempt_failure(anyhow!("eof"), &phase);
+        assert_eq!(super::super::kind_of(&e), FailKind::Tampered);
+    }
+
+    /// R-2: the socket under an RSA-AES session failing (a reset, not a close between
+    /// messages) ends the session as dropped, like plain VNC; a clean close stays `closed`.
+    #[tokio::test]
+    async fn rsa_aes_socket_failure_is_dropped() {
+        for (fail, want) in [(true, FailKind::Dropped), (false, FailKind::Closed)] {
+            let (client, server) = tokio::io::duplex(1 << 16);
+            let (cr, cw) = tokio::io::split(client);
+            let (_sr, mut sw) = tokio::io::split(server);
+            let raw: BoxR = if fail { Box::new(ResetAtEof(cr)) } else { Box::new(cr) };
+            let phase: Arc<Phase> = Arc::default();
+            let key = [7u8; 16];
+            let mut up = aes_pipe(Rd::new(raw), Box::new(cw), &key, &key, phase.clone());
+            let _ = sw.shutdown().await;
+            // The plaintext side ends cleanly either way; only the phase tells them apart.
+            assert!(up.rd.u8().await.is_err());
+            let (kind, reason) = super::super::end_kind(&Ok(()), &phase);
+            assert_eq!((kind, phase.lost()), (want, fail));
+            assert!(kind.retryable());
+            if fail {
+                assert_eq!(reason, "The machine closed the connection.");
+            }
+        }
+    }
+
+    /// Reads like the inner reader, but its end comes as a connection reset.
+    struct ResetAtEof<R>(R);
+
+    impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for ResetAtEof<R> {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let before = buf.filled().len();
+            match std::pin::Pin::new(&mut self.0).poll_read(cx, buf) {
+                std::task::Poll::Ready(Ok(())) if buf.filled().len() == before && buf.remaining() > 0 => {
+                    std::task::Poll::Ready(Err(std::io::ErrorKind::ConnectionReset.into()))
+                }
+                other => other,
+            }
+        }
+    }
+
+    /// C-2: a TLS record changed on the way fails rustls's integrity check, and that is told
+    /// apart from a plain socket error by its type (no words are matched): `tampered`, not
+    /// retried, during a login or a session. A plain I/O error carrying the same words isn't.
+    #[tokio::test]
+    async fn tls_record_tampering_is_told_apart() {
+        let cert = rcgen::generate_simple_self_signed(vec!["vnc".into()]).unwrap();
+        let cert_der = cert.cert.der().clone();
+        let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into());
+        #[allow(deprecated)] // ring, as in the client (see tls_config)
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert_der], key_der)
+            .unwrap();
+        config.send_tls13_tickets = 0; // nothing goes to the client after the handshake
+        // client <-> relay <-> server; once `flip` is set, the relay changes the last byte of
+        // the next chunk from the server (the record's integrity tag).
+        let (client, relay_c) = tokio::io::duplex(1 << 16);
+        let (relay_s, server) = tokio::io::duplex(1 << 16);
+        let flip = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (mut rc_r, mut rc_w) = tokio::io::split(relay_c);
+        let (mut rs_r, mut rs_w) = tokio::io::split(relay_s);
+        let up = tokio::spawn(async move { tokio::io::copy(&mut rc_r, &mut rs_w).await });
+        let f = flip.clone();
+        let down = tokio::spawn(async move {
+            let mut buf = vec![0u8; 1 << 16];
+            loop {
+                let n = rs_r.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                if f.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    buf[n - 1] ^= 1;
+                }
+                if rc_w.write_all(&buf[..n]).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let srv = tokio::spawn(async move { acceptor.accept(server).await.unwrap() });
+        let name = rustls::pki_types::ServerName::try_from("vnc").unwrap().to_owned();
+        let mut tls = tls_connector().unwrap().connect(name, client).await.unwrap();
+        let mut srv_tls = srv.await.unwrap();
+        flip.store(true, std::sync::atomic::Ordering::SeqCst);
+        srv_tls.write_all(b"framebuffer update").await.unwrap();
+        srv_tls.flush().await.unwrap();
+        let mut got = [0u8; 18];
+        let err = tls.read_exact(&mut got).await.unwrap_err();
+        let err = anyhow::Error::from(err).context("Couldn't read");
+        assert_eq!(super::super::kind_of(&err), FailKind::Tampered);
+        let phase = Phase::default();
+        let (kind, _) = super::super::end_kind(&Err(err), &phase);
+        assert_eq!(kind, FailKind::Tampered);
+        assert!(!kind.retryable());
+        // The same words from a plain socket error don't make it tampering.
+        let words = std::io::Error::new(std::io::ErrorKind::InvalidData, "decryption failed or bad record mac");
+        assert_eq!(super::super::kind_of(&anyhow::Error::from(words)), FailKind::Other);
+        // The server answering with a bad_record_mac alert means it saw tampering.
+        let alert = rustls::Error::AlertReceived(rustls::AlertDescription::BadRecordMac);
+        let alert = anyhow::Error::from(std::io::Error::new(std::io::ErrorKind::InvalidData, alert));
+        assert_eq!(super::super::kind_of(&alert), FailKind::Tampered);
+        drop((tls, srv_tls));
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async { (up.await, down.await) }).await;
     }
 }
