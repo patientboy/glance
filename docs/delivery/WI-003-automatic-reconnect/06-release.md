@@ -1,6 +1,6 @@
 # WI-003 Release: Automatic reconnect
 
-Gate: READY TO MERGE (pull request #12 into main; all six checks green on 8ddd02d; nothing tagged)
+Gate: MERGED (pull request #12 into main as d0b7203; all six checks green on 1c48645; nothing tagged)
 
 ## CI on 8ddd02d (pull request #12)
 | Check | Result |
