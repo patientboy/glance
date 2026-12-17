@@ -127,7 +127,7 @@ dialog closes, focus goes back to a removed element (the body) instead of the ca
 
 ## Recheck (2026-12-16)
 
-Review gate: PASS
+Recheck (79f239b): PASS. The current gate is in "Second recheck" at the end.
 
 Commit `79f239b` (`git diff e89cfcb 79f239b`): `diag.rs`, `diagui.ts`, `main.ts`, plus docs.
 Commands run on Windows: `cargo test --lib` gave 110 passed, 0 failed (3 new tests);
@@ -153,3 +153,18 @@ Fix: count owners. Cancel when the last owner lets go: the dialog closing after 
 
 ### R-10 An adopted check loses the tab's earlier failure and its announcement (nit)
 The dialog's check is created with `prior: null`, so after `gaveUp` / `failed` the tab card shows no "When you connected" marks (FR-4) for the original kind. `adoptCheck` also sets no `done`, so the card never announces the result through `#toast-live`.
+
+## Second recheck (2026-12-16)
+
+Commit `257dddf` (`git diff 79f239b HEAD`): `diag.rs`, `diagui.ts`, `main.ts`.
+Commands run on Windows: `cargo test --lib` gave 111 passed, 0 failed; `npm run test:diagnose` gave 15 pass, 0 fail; `npm run typecheck` exited 0.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| R-9 | Fixed | A check starts with `holders: 1`, and `adoptCheck` adds 1 (it returns early if the tab already holds it, so a tab is never counted twice). `releaseCheck` cancels only at 0, and only if the check is live. The dialog releases once: on `close`, after which `dialogCheck` is null; or on reopen, where it releases and nulls before `close()`, and the late `close` event returns because `dlg.open`. The tab releases once in `dropTabCheck`, then sets `t.check` to null. Unshared tab checks are cancelled directly, as before. Both orders work: dialog then tab, and tab then dialog. Closing a tab while the dialog is open leaves the dialog's run alone. |
+| R-10 | Fixed | `checkMachine` passes the tab's kind as `prior` when it adopts. `adoptCheck` fills `prior` only while the check is still `waiting`, which is correct: a running check is never changed. The `done` wrapper announces from the tab card only when the dialog is closed, so the result is announced once. Remaining gap: a dialog check that was already running when `gaveUp` arrives keeps `prior: null`. That is acceptable. |
+| Registry (F-7 / SEC-8) | Correct | `begin` reuses a replaced run's place only when `strong_count(resolving) == 1`, meaning no lookup is pending. Otherwise it takes a free place or returns `busy`, and nothing is removed before capacity is settled. The token goes to the resolver inside `Hold` and is dropped when the OS returns, including after a lookup timeout or cancel. Before `gather` starts, the ticket's `Place` holds the token, so it counts as resolving. This is conservative: "Check again" at the cap right after a start can get `busy`, with nothing cancelled. Places are still released on every exit: the entry is removed by `finish`, `cancel`, `end_window` or replacement, and the run's and resolver's clones are dropped. `replacing_during_slow_lookup_is_capped` blocks real resolver threads and asserts at most 4 lookups ever start, with the 5th and 6th `busy`. |
+
+No new findings. No blocking findings remain open.
+
+Review gate: PASS

@@ -301,4 +301,48 @@ resolver held the slot but not that the run kept it. The code reviewer found it 
 To pass: fix the replacement gap above and add `replacing_during_slow_lookup_is_capped`; nothing
 else.
 
-Code gate: FAIL
+Verdict on `79f239b` (superseded by the second recheck below): fail.
+
+## Second code recheck (2026-12-16)
+
+Commit `257dddf` (`git diff 79f239b HEAD`). `cargo test --lib`: 111 passed, 0 failed.
+`npm run test:diagnose`: 15 passed.
+
+### SEC-8, every path (`diag.rs` `Place`, `Hold`, `Registry::begin`, `gather`)
+
+A run's place is an `Arc<OwnedSemaphorePermit>`, plus a `resolving` token. The entry holds a
+clone of the token, and the run hands its own to the resolver inside `Hold`. Nothing copies
+the token after `begin`, so its count only goes down. Checking it under the lock is therefore
+safe: a stale read only takes a fresh permit, which is the conservative side.
+
+- **New run.** `begin` takes a free permit, or returns `busy` before anything is removed. The
+  entry, the run and the resolver hold the place. The permit goes back once, when the last
+  `Arc` drops.
+- **Replace, lookup finished.** The token count is 1, so the new run takes over the old place
+  and the old run is cancelled. There is never more than one live run and no resolver on that
+  place (`replacing_at_the_cap_is_not_busy`).
+- **Replace, lookup blocked.** The count is above 1 (the thread holds `Hold`, even after
+  `limits.lookup` drops the join handle). The old place is not reused: the new run needs a free
+  permit, or gets `busy` and nothing is cancelled. A blocked resolver keeps its own permit, so
+  at most 4 threads.
+- **`replacing_during_slow_lookup_is_capped` exercises this path.** It uses one window, one
+  endpoint, new run ids and `Lookup::Blocks`. It asserts 4 lookups (not 6), at most 4 blocked
+  at once, starts 5 and 6 `busy` with run 4 still live, and places freed when the gate opens.
+  On `79f239b` this test would fail (6 lookups).
+- **Cancel, window close, `whole` timeout, errors.** The entry is removed and the run future
+  dropped. A failed or finished lookup drops `Hold`. A run cancelled before `gather` starts
+  drops its `Place`: no resolver exists, and the place is reusable.
+- **Shared-owner cancel (R-9, page).** `holders` is counted in `diagui.ts`/`main.ts`, and
+  the last `releaseCheck` cancels. This is wording and lifetime only: the Rust cap above does
+  not depend on the page.
+
+### Rest of the diff
+
+- **R-10.** `prior` passes through `priorFor` (`FAIL_KINDS` allowlist), and Rust deserializes
+  it as `FailKind`. It only affects wording, never `Tabs` (SEC-10).
+- **Front end.** No new HTML sink or `console.*`.
+- **`evaluate`, cleaner, probe, CLI, export.** Unchanged.
+
+SEC-1 to SEC-10 are all met. C-1, C-3 and C-4 stay fixed.
+
+Code gate: PASS
