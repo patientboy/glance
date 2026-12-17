@@ -221,3 +221,5 @@ background is silent.
 
 Recorded in `docs/design/ux-guide.md`: "Session status" (the overlay card states, focus and
 announcement rules) and the tab-strip status glyphs.
+
+Verification gate: PASS (see 04-ux-verify.md: "UX verify gate: PASS" on cab1c6a; R-4 key-grace fix in 375f88e checked by code review, not re-walked in the browser)

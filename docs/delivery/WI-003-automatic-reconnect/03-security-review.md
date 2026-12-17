@@ -299,3 +299,5 @@ tab, 7+N with concurrent tabs (C-1). B4 could also list the new `tailscale statu
 path, fixed arguments). R-3 and F-9 residuals are recorded in ADR-003, not in the threat model.
 
 Security code gate: PASS
+
+Code gate: PASS (security code review of cab1c6a above: "Security code gate: PASS"; C-1 and C-2 fixed in 375f88e and rechecked by the code reviewer)
