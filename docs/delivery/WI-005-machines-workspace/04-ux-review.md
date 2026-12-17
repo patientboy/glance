@@ -224,3 +224,4 @@ changed. Group names are checked for duplicates (case-insensitive) as in Wording
 |---|---|---|---|
 | later | Long-press on an item opens its menu on phones | later (for `docs/delivery/BACKLOG.md`; not added by this paper review) | ⋯ is always visible, so nothing is missing now |
 | later | "Add machine…" from a group scope offers to add the new machine to that group | later | Saves a step for people who group everything; beyond the approved mockup |
+Verification gate: FAIL

@@ -150,3 +150,70 @@ address: invalid host or port refused`.
 
 B4 row: WI-005 adds `tags` to `list_peers` (allowlisted in Rust) and peer text cleaning; the
 workspace's text-only rule recorded against the `csp: null` risk. Review log line added.
+
+## Code review
+
+Mode: code, commit `b5acbe6` (`git diff 3e2b3f9 b5acbe6`). Ran: `npm run test:machines` 18/18,
+`npm run check:style` pass, `npm run test:style` 19/19, `cargo test --lib` 114/114. No change to
+`lib.rs`, capabilities, password commands or process arguments.
+
+### DOM trace (SEC-1, SEC-2)
+
+Every HTML write in `src/*.ts`: `wsview.ts:80-98` (`ICONS.*`), `:499` (`iconFor(m.os)`),
+`wsmenu.ts:197,218` (`ICONS.check/chev`); `main.ts:180,1876,2347` (`iconFor`), `main.ts:610`
+(tab strip: icon constants, name set by `textContent` on the next line), `main.ts:2277`
+(Shortcuts: fixed text and `chord` only). `iconFor` (`wsmenu.ts:33`) returns only constants.
+Data reaches the page only through `el()`/`setText` (`wsview.ts:57-67`): names, sub line, address,
+OS, used, group chips and tag chips (`:526-537`, `className` only from `color % 4` validated 0-3),
+menu labels (`wsmenu.ts:204`), dialog title/text/fields/values (`wsview.ts:835-857`), Remove and
+Rename texts, toasts and `announce` (`main.ts:1805,1811,1225`), `#ws-banner-text` (`wsview.ts:233`).
+Attributes from data are only `title`/`aria-label` (`wsview.ts:336-337,505-508,544-546`) and
+`dataset.key` (`:645`, read back, never put in a selector). No `href`, `src`, `style` or `on*`
+from data; the only `style` writes are numbers (`wsmenu.ts:102-103`, `main.ts:868-872`,
+`settings.ts:202`). No selector is built from data: items through `maps[view()]`/`machineOf`
+(`wsview.ts:675-676`), sidebar through `sideEls` (`:290`); every `querySelector` is a literal.
+
+### Conditions
+
+- SEC-1 **Met.** Above; gate `check-style.mjs:431-447` runs in CI (`checks.yml` check:style) and
+  is tested by `workspace modules set HTML only from ICONS (WI-005 SEC-1)`. Hostile-name fixture is
+  a manual preview check (`05-implementation.md:33`), consistent with the trace.
+- SEC-2 **Met.** Maps only (above); `a"]b` is a manual preview check (`05-implementation.md:34`).
+- SEC-3 **Met.** `readHosts`/`parseHosts` (`machines.ts:110-143`: non-object root/entry dropped,
+  typed fields, label/os <= 255, port via `validPort`, Map keys), `parseGroups` (`:409-435`: id
+  pattern, name <= 40 without controls, colour 0-3, cap 50), `parseWorkspace` (`:440-461`: scope
+  regex, enum picks); writes via `applyPatch` own-property define (`:165-169`, `main.ts` prefs).
+  Tests: `hostile glance.hosts shapes…`, `v0.6.0 fixture loads intact twice…` (setItem 0),
+  `corrupt glance.groups…`.
+- SEC-4 **Met.** Peers keyed and connected by IP, addresses by stored host (`machines.ts:207-250`,
+  `wsview.ts:172-176`); patches touch one field (`machines.ts:172-175`); `wsview.ts` has no
+  `invoke` (deps give only `list_peers`/`probe`, `main.ts` diff); Remove text
+  "Any password saved for it stays in {secretStore}" (`wsview.ts:947-950`). Tests: `merge keys…`,
+  `remove and clear-from-recent patch only saved / used`.
+- SEC-5 **Met.** `liveNameDiffers` (`machines.ts:253`) feeds sub line, `title` and `aria-label`
+  (`:559-576`, `wsview.ts:503-508`); login no longer stores a label equal to the live name
+  (`main.ts:281-282`). Test: `peer label differs from live name: live name exposed`.
+- SEC-6 **Met.** `clean_text`, `parse_tags`, `is_tag` (`tailscale.rs:195-250`); tags are labels
+  only (scope filter); `readPeers` re-checks shape and `TAG_RE` (`machines.ts:178-201`). Tests:
+  `peer_text_cleaned_and_capped`, `peer_tags_absent_empty_present`,
+  `peer_tags_invalid_dropped_and_capped`.
+- SEC-7 **Met.** `probeQueue` frees the slot on reject or throw and never runs an invalid
+  host/port (`machines.ts:604-657`); Add machine checks `parseAddress` -> `validHost` (1-255, no
+  space/control/brackets/slashes) and `validPort` (`:519-541`, `wsview.ts:1029-1031`). Tests:
+  `probe queue: rejected probe frees its slot`, `…never more than 8…`, `add address: invalid host
+  or port refused`.
+
+### Findings (none blocking)
+
+- C-1 (Low, gate hardening). The no-HTML gate is a line regex over three files: it misses
+  `setHTMLUnsafe`/`parseHTMLUnsafe` (present in the WebView2 Chromium) and computed keys
+  (`e[k] = …` with `k = "inner" + "HTML"`), and does not cover `main.ts`/`settings.ts` (whose HTML
+  writes are constant today). Not exploitable in this commit. Fix later: add both APIs to
+  `HTML_SINK_RE`; consider the gate over all of `src/*.ts` with an allowlist for `main.ts:610,2277`.
+- C-2 (Low). `clean_text` drops Cc controls and bidi marks but not other invisible format
+  characters (U+200B-200D, U+2060, U+FEFF), so a peer can still pad a lookalike name. Hardening:
+  also drop those.
+- C-3 (Info). Rust caps at 255 chars, `readPeers` at 255 UTF-16 units: a long non-BMP name or OS
+  is dropped (name falls back to the IP). Fails safe; cosmetic.
+
+Code gate: PASS

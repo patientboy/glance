@@ -30,9 +30,12 @@ import {
   newGroup,
   groupNameError,
   nextGroupId,
+  GROUP_ID_RE,
   nextColor,
   parseAddress,
   findExisting,
+  addError,
+  isTailnetIp,
   effectiveScope,
   liveNameDiffers,
   subText,
@@ -67,6 +70,10 @@ function fakeStorage(init) {
     setItem: (k, v) => {
       writes++;
       data.set(k, String(v));
+    },
+    removeItem: (k) => {
+      writes++;
+      data.delete(k);
     },
     get writes() {
       return writes;
@@ -145,7 +152,11 @@ test("group create, rename, delete keeps machines (FR-5)", () => {
   for (const n of ["a", "b", "c", "d", "e"]) gs.push(newGroup(gs, n));
   assert.deepEqual(gs.map((g) => g.color), [0, 1, 2, 3, 0]);
   assert.equal(new Set(gs.map((g) => g.id)).size, 5);
-  assert.equal(nextGroupId([{ id: "g1" }, { id: "g2" }]), "g3");
+  const t = 1700000000000;
+  assert.equal(nextGroupId([{ id: "g1" }, { id: "g2" }], t), `g${t.toString(36)}`);
+  assert.equal(nextGroupId([{ id: `g${t.toString(36)}` }], t), `g${(t + 1).toString(36)}`);
+  assert.notEqual(nextGroupId([], t + 5000), nextGroupId([], t)); // a deleted id isn't reused (R-7)
+  assert.ok(GROUP_ID_RE.test(nextGroupId([])));
   assert.equal(nextColor([{ color: 0 }, { color: 2 }]), 1);
   assert.equal(groupNameError([], "x".repeat(41)), "Use at most 40 characters.");
   assert.equal(groupNameError([], "   "), "Enter a name.");
@@ -230,6 +241,19 @@ test("v0.6.0 fixture loads intact twice; no storage write on load (FR-17, SEC-3)
   assert.equal(a.hosts.get("100.64.0.11").username, "ana");
   assert.deepEqual(a.groups, []);
   assert.deepEqual(a.prefs, DEFAULT_PREFS);
+  // Stored data that a load could be tempted to "repair" is still only read (R-6).
+  const messy = fakeStorage({
+    "glance.hosts": JSON.stringify({ ...V060, "": 1, "bad entry": [1], "192.0.2.9": { port: "x", label: 7 } }),
+    "glance.groups": "{\"v\":1,\"groups\":[{\"id\":\"g1\",\"name\":\"Lab\",\"color\":9}]}",
+    "glance.workspace": "{\"v\":1,\"sort\":\"nonsense\",\"scope\":\"g:gone\"}",
+  });
+  const before = ["glance.hosts", "glance.groups", "glance.workspace"].map(messy.raw);
+  const m1 = loadStore(messy);
+  const all1 = merge(PEERS, m1.hosts);
+  compute(all1, m1.prefs, "", { probe: () => undefined, recent: recentKeys(all1), groups: m1.groups }, []);
+  loadStore(messy);
+  assert.equal(messy.writes, 0);
+  assert.deepEqual(["glance.hosts", "glance.groups", "glance.workspace"].map(messy.raw), before);
   // A write patches only its field: settings v0.6.0 wrote survive a pin (prefs.set spread).
   const root = rootOf(JSON.parse(text));
   applyPatch(root, "100.64.0.11", pinPatch(true));
@@ -367,9 +391,19 @@ test("add address: invalid host or port refused (SEC-7, UX-2)", () => {
   for (const bad of ["", "   ", "a b", "host:0", "host:70000", "host:abc", "host:", ":5900", "x".repeat(256), "tab\there", "nul\u0000", "[]:5900", "[::1]:99999"])
     assert.equal(parseAddress(bad), null, JSON.stringify(bad));
   const ms = merge(PEERS, readHosts(V060));
-  assert.equal(findExisting(ms, "100.64.0.23", 5901)?.peerName, "lab-pc"); // a peer IP is in the list
-  assert.equal(findExisting(ms, "192.0.2.51", 5901)?.name, "shop-display");
-  assert.equal(findExisting(ms, "192.0.2.51", 5900), undefined);
+  assert.equal(findExisting(ms, "100.64.0.23")?.peerName, "lab-pc"); // a peer IP is in the list
+  assert.equal(findExisting(ms, "lab-pc.example.ts.net.")?.host, "100.64.0.23"); // and its MagicDNS name (R-9)
+  assert.equal(findExisting(ms, "LAB-PC")?.host, "100.64.0.23"); // and its name
+  assert.equal(findExisting(ms, "192.0.2.51")?.name, "shop-display");
+  assert.equal(findExisting(ms, "192.0.2.99"), undefined);
+  // The same host at another port would replace the stored port: refused, said clearly (R-2).
+  assert.equal(addError(ms, "192.0.2.51", 5901), "");
+  assert.match(addError(ms, "192.0.2.51", 5900), /^shop-display is already in your list at port 5901\. To use port 5900, change it in Machine settings\.$/);
+  assert.equal(addError(ms, "100.64.0.23", 5901), ""); // a peer: found, focused, nothing written
+  assert.equal(addError(ms, "192.0.2.99", 5900), "");
+  // Saved tailnet machines wait for the peer list instead of flashing as added by address (R-5).
+  for (const ip of ["100.64.0.1", "100.127.255.254", "100.100.100.100"]) assert.ok(isTailnetIp(ip), ip);
+  for (const h of ["100.63.0.1", "100.128.0.1", "192.0.2.1", "100.64.0", "100.64.0.256", "nas", "fd7a:115c::1"]) assert.ok(!isTailnetIp(h), h);
 });
 
 test("probe queue: never more than 8 in flight; stale generation dropped (NFR-1)", async () => {

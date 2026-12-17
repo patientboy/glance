@@ -144,7 +144,8 @@ export function parseHosts(text: string | null): Map<string, HostInfo> {
 }
 
 /** What the workspace reads from localStorage (only `getItem`: loading never writes). */
-export type Store = { getItem(key: string): string | null };
+/** Storage as the app has it (localStorage): loading may read only, and the tests count writes (R-6). */
+export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
 
 export const HOSTS_KEY = "glance.hosts";
 export const GROUPS_KEY = "glance.groups";
@@ -476,10 +477,13 @@ export function removeGroupPatches(hosts: Map<string, HostInfo>, id: string): [s
   return out;
 }
 
-/** A new group id that isn't taken. */
-export function nextGroupId(gs: Group[]): string {
+/**
+ * A new group id, from the clock so a deleted group's id is never given out again: a stale
+ * write that still names it can't put a machine into the new group (R-7).
+ */
+export function nextGroupId(gs: Group[], now = Date.now()): string {
   const taken = new Set(gs.map((g) => g.id));
-  for (let n = 1; ; n++) {
+  for (let n = now; ; n++) {
     const id = `g${n.toString(36)}`;
     if (!taken.has(id)) return id;
   }
@@ -540,10 +544,35 @@ export function parseAddress(text: string): { host: string; port: number } | nul
   return { host, port };
 }
 
-/** The machine an address is already in the list as (a peer's IP counts), if any (UX-2). */
-export function findExisting(ms: Machine[], host: string, port: number): Machine | undefined {
-  const h = host.toLowerCase();
-  return ms.find((m) => m.host.toLowerCase() === h && (m.kind === "peer" || m.port === port));
+/** An IPv4 address in Tailscale's 100.64.0.0/10 range (a saved tailnet machine, R-5). */
+export function isTailnetIp(host: string): boolean {
+  const p = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!p || p.slice(1).some((x) => Number(x) > 255)) return false;
+  return p[1] === "100" && Number(p[2]) >= 64 && Number(p[2]) <= 127;
+}
+
+/**
+ * The machine an address is already in the list as, if any (UX-2, FR-1): the same host at any
+ * port (storage is keyed by host), or a tailnet peer by its IP, MagicDNS name or name (R-9).
+ */
+export function findExisting(ms: Machine[], host: string): Machine | undefined {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  return ms.find(
+    (m) =>
+      m.host.toLowerCase() === h ||
+      (m.kind === "peer" && (m.dnsName.toLowerCase().replace(/\.$/, "") === h || m.peerName.toLowerCase() === h)),
+  );
+}
+
+/**
+ * Why an address can't be added, or "": a machine added by address at another port would have
+ * its port replaced, since its settings and saved login are kept per host (R-2).
+ */
+export function addError(ms: Machine[], host: string, port: number): string {
+  const m = findExisting(ms, host);
+  if (m && m.kind !== "peer" && m.port !== port)
+    return `${m.name} is already in your list at port ${m.port}. To use port ${port}, change it in Machine settings.`;
+  return "";
 }
 
 // ───────── Item words (UX-1, UX-9) ─────────

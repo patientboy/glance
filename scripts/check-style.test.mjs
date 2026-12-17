@@ -214,13 +214,27 @@ test("workspace modules set HTML only from ICONS (WI-005 SEC-1)", () => {
     "range.createContextualFragment(html);",
     "new DOMParser().parseFromString(s, \"text/html\");",
     "el.innerHTML = ICONS[kind];",
+    "el.setHTMLUnsafe(s);",
+    "Document.parseHTMLUnsafe(s);",
+    "el[\"innerHTML\"] = s;",
+    "const k = \"inner\" + \"HTML\";",
   ];
-  for (const name of ["src/machines.ts", "src/wsview.ts", "src/wsmenu.ts"]) {
+  for (const name of ["src/machines.ts", "src/wsview.ts", "src/wsmenu.ts", "src/main.ts", "src/settings.ts"]) {
     const f = checkNoHtml(file(name, bad.join("\n")));
     assert.equal(f.length, bad.length, f.join("\n"));
   }
-  // Other files are not this rule's business (the tab strip uses fixed markup with icons).
-  assert.deepEqual(checkNoHtml(file("src/main.ts", bad.join("\n"))), []);
+  // main.ts's fixed markup passes only as listed, with its reason (C-1).
+  assert.deepEqual(
+    checkNoHtml(file("src/main.ts", [
+      "  $(\"login-icon\").innerHTML = iconFor(t.os ?? \"macos\");",
+      "  setIcon: (e, os) => (e.innerHTML = iconFor(os ?? \"macos\")),",
+      "  $(\"shortcuts-body\").innerHTML = html;",
+    ].join("\n"))),
+    [],
+  );
+  assert.equal(checkNoHtml(file("src/settings.ts", "$(\"shortcuts-body\").innerHTML = html;")).length, 1);
+  // Files outside the list are not this rule's business.
+  assert.deepEqual(checkNoHtml(file("src/diagui.ts", bad.join("\n"))), []);
   // And the gate runs it.
   assert.ok(checkStyle(BASE, file("src/wsmenu.ts", "b.innerHTML = label;")).failures.some((x) => x.startsWith("html: src/wsmenu.ts:1")));
 });

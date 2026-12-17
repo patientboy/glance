@@ -222,11 +222,16 @@ const PEER_TEXT_MAX: usize = 255;
 /// Peer-reported text as shown: control and bidi-format characters dropped (they could make one
 /// machine's name look like another's), at most `PEER_TEXT_MAX` characters.
 fn clean_text(s: &str) -> String {
-    s.chars().filter(|&c| !c.is_control() && !is_bidi_format(c)).take(PEER_TEXT_MAX).collect()
+    s.chars().filter(|&c| !c.is_control() && !is_bidi_format(c) && !is_invisible(c)).take(PEER_TEXT_MAX).collect()
 }
 
 fn is_bidi_format(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Zero-width and other invisible format characters, which could pad a lookalike name (C-2).
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}' | '\u{00AD}')
 }
 
 /// At most this many tags per peer.
@@ -491,5 +496,7 @@ mod tests {
         assert_eq!(to_peer(&v).unwrap().name, "100.64.0.10");
         let v = serde_json::json!({"TailscaleIPs": ["100.64.0.11"], "HostName": "localhost", "DNSName": "pi.example.ts.net."});
         assert_eq!(to_peer(&v).unwrap().name, "pi");
+        let v = serde_json::json!({"TailscaleIPs": ["100.64.0.12"], "HostName": "st\u{200B}udio\u{200D}-mac\u{2060}\u{FEFF}\u{00AD}"});
+        assert_eq!(to_peer(&v).unwrap().name, "studio-mac");
     }
 }

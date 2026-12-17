@@ -612,7 +612,7 @@ select {
   grid-template-columns: 40px 1fr;
   gap: 1px 12px;
   align-items: center;
-  height: 108px;
+  min-height: 108px;
   padding: 12px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -664,9 +664,7 @@ select {
   align-items: center;
   gap: 6px;
   min-height: 20px;
-  max-height: 20px;
   margin-top: 9px;
-  overflow: hidden;
 }
 .gps,
 .c-gp {
@@ -1092,8 +1090,12 @@ dialog.sheet .dlg-actions .btn {
 .compact .c-used {
   display: none;
 }
+.compact .c-st .st {
+  flex: none; /* the status word keeps its width; the address shrinks after it */
+}
 .compact .ph-ad {
   display: inline;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
@@ -1118,7 +1120,6 @@ dialog.sheet .dlg-actions .btn {
   grid-template-columns: minmax(0, 1fr);
 }
 .compact .card {
-  height: auto;
   min-height: 108px;
 }
 .compact .card .name {

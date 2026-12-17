@@ -180,6 +180,8 @@ export function initWorkspace(d: Deps): Ws {
 
   function remerge() {
     machines = M.merge(peersState === "ok" ? peers : null, store.hosts);
+    // Until the tailnet answers, saved tailnet machines aren't shown as added by address (R-5).
+    if (peersState === "loading") machines = machines.filter((m) => m.kind === "peer" || !M.isTailnetIp(m.host));
   }
   function savePrefs() {
     localStorage.setItem(M.WORKSPACE_KEY, M.serializeWorkspace(store.prefs));
@@ -197,8 +199,12 @@ export function initWorkspace(d: Deps): Ws {
     remerge();
   }
 
-  /** Probes machines whose status matters: online peers and every address machine. */
-  function probeAll(clear: boolean) {
+  /**
+   * Probes machines whose status matters: online peers and every address machine. Nothing until
+   * the tailnet has answered (R-5). `onlyNew`: just the machines with no result yet (R-3, R-4).
+   */
+  function probeAll(clear: boolean, onlyNew = false) {
+    if (peersState === "loading") return;
     if (clear) {
       queue.reset();
       probes.clear();
@@ -207,6 +213,7 @@ export function initWorkspace(d: Deps): Ws {
       if (m.kind === "peer" && !m.online) continue;
       const k = M.probeKey(m.host, m.port);
       if (!clear && probes.get(k) === "checking") continue;
+      if (onlyNew && probes.has(k)) continue;
       if (!probes.has(k)) probes.set(k, "checking");
       queue.request(m.host, m.port);
     }
@@ -608,8 +615,11 @@ export function initWorkspace(d: Deps): Ws {
     const loading = peersState === "loading";
     setAttr(list, "aria-busy", loading ? "true" : null);
     const active = document.activeElement as HTMLElement | null;
-    const hadFocus = !!active && list.contains(active) && active.classList.contains("item");
-    const focusedKey = hadFocus ? active!.dataset.key : null;
+    // Focus on an item or inside it (its star or ⋯): an item that goes away hands it on (R-8).
+    const owner = active && list.contains(active) ? active.closest<HTMLElement>(".item") : null;
+    const hadFocus = !!owner;
+    const focusedKey = owner?.dataset.key ?? null;
+    const focusedAt = owner ? [...owner.parentElement!.children].filter((x) => x.classList.contains("item")).indexOf(owner) : -1;
     if (!comp.shown.length) {
       // No "No machines yet" before the tailnet has answered (UX-7).
       if (loading && comp.all.length === 0) {
@@ -665,7 +675,13 @@ export function initWorkspace(d: Deps): Ws {
     }
     // Focus stays on the same machine through a re-render (probe result, reorder).
     if (hadFocus && document.activeElement !== active) {
-      const back = focusedKey && keep.has(focusedKey) ? map.get(focusedKey)!.root : map.get(focusKey)!.root;
+      const next = comp.shown[Math.min(Math.max(focusedAt, 0), comp.shown.length - 1)].key;
+      const back = focusedKey && keep.has(focusedKey) ? map.get(focusedKey)!.root : map.get(next)!.root;
+      if (!(focusedKey && keep.has(focusedKey))) {
+        focusKey = next;
+        for (const it of map.values()) if (it.root.tabIndex !== -1 && it.root !== back) it.root.tabIndex = -1;
+        back.tabIndex = 0;
+      }
       back.focus({ preventScroll: true });
     }
   }
@@ -716,7 +732,8 @@ export function initWorkspace(d: Deps): Ws {
 
   function toggleGroup(m: M.Machine, g: M.Group) {
     const on = !m.groups.includes(g.id);
-    patch(m, { groups: M.groupPatch(store.hosts.get(m.host)?.groups, g.id, on) });
+    // From storage as it is now, not this window's copy (R-7).
+    patch(m, { groups: M.groupPatch(M.parseHosts(localStorage.getItem(M.HOSTS_KEY)).get(m.host)?.groups, g.id, on) });
     render();
     d.toast(on ? `${m.name} added to ${g.name}.` : `${m.name} removed from ${g.name}.`);
   }
@@ -957,11 +974,10 @@ export function initWorkspace(d: Deps): Ws {
         const shown = last?.shown ?? [];
         const i = shown.findIndex((x) => x.key === m.key);
         const next = shown[i + 1] ?? shown[i - 1];
-        noteChange();
         d.forget(m.host);
         reread();
         render();
-        announceCount();
+        // Only the toast is spoken: a count here would be replaced by it at once (UX verify 5).
         d.toast(`Removed ${m.name}.`);
         if (next) focusItem(next.key, false);
         else (list.querySelector("button") as HTMLElement | null)?.focus();
@@ -1026,11 +1042,15 @@ export function initWorkspace(d: Deps): Ws {
       ],
       ok: "Add",
       needsFirst: true,
-      check: ([addr]) => (M.parseAddress(addr) ? "" : "Enter a hostname, MagicDNS name or IP address, optionally with :port."),
+      check: ([addr]) => {
+        const a = M.parseAddress(addr);
+        if (!a) return "Enter a hostname, MagicDNS name or IP address, optionally with :port.";
+        return M.addError(machines, a.host, a.port);
+      },
       act: ([addr, name]) => {
         const a = M.parseAddress(addr);
         if (!a) return;
-        const existing = M.findExisting(machines, a.host, a.port);
+        const existing = M.findExisting(machines, a.host);
         if (existing) {
           reveal(existing.key);
           d.toast(`${existing.name} is already in your list.`);
@@ -1110,7 +1130,13 @@ export function initWorkspace(d: Deps): Ws {
         render();
         announceCount();
         search.focus();
-      } else if (a?.dataset.act === "clearf") chip("clear");
+      } else if (a?.dataset.act === "clearf") {
+        chip("clear");
+        // The button is gone with the empty state: focus goes to the first machine (UX verify 4).
+        const first = last?.shown[0];
+        if (first) focusItem(first.key, false);
+        else (list.querySelector("button") as HTMLElement | null)?.focus();
+      }
       // "guide" is a data-guide button handled by main.ts.
       return;
     }
@@ -1324,10 +1350,10 @@ export function initWorkspace(d: Deps): Ws {
 
   // Other windows (FR-17): any of the three keys reloads the model.
   window.addEventListener("storage", (e) => {
-    if (e.key === null || e.key === M.HOSTS_KEY || e.key === M.GROUPS_KEY || e.key === M.WORKSPACE_KEY) {
-      store = M.loadStore(localStorage);
-      remerge();
-      probeAll(false);
+    // This window keeps its own scope, filters, sort and view (R-3); only new machines are probed.
+    if (e.key === null || e.key === M.HOSTS_KEY || e.key === M.GROUPS_KEY) {
+      reread();
+      probeAll(false, true);
       render();
     }
   });
@@ -1343,6 +1369,7 @@ export function initWorkspace(d: Deps): Ws {
     render();
   };
   narrow.addEventListener("change", syncCompact);
+  window.addEventListener("resize", syncCompact); // also when a "change" isn't delivered (emulated sizes)
   compact = !(d.mobile || narrow.matches);
   syncCompact();
 
@@ -1379,6 +1406,7 @@ export function initWorkspace(d: Deps): Ws {
     peers: () => peers ?? [],
     reload() {
       reread();
+      probeAll(false, true); // a port changed in Machine settings is checked at once (R-4)
       render();
     },
     render: schedule,

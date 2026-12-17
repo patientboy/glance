@@ -428,10 +428,19 @@ export function checkDistinct(themes, floor = 0.075) {
 }
 
 /** The workspace modules (WI-005 SEC-1): data reaches the DOM only as text or attributes. */
-export const NO_HTML_FILES = ["src/machines.ts", "src/wsview.ts", "src/wsmenu.ts"];
-const HTML_SINK_RE = /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write(ln)?\b|\bcreateContextualFragment\b|\bDOMParser\b|\bsrcdoc\b/;
+export const NO_HTML_FILES = ["src/machines.ts", "src/wsview.ts", "src/wsmenu.ts", "src/main.ts", "src/settings.ts"];
+// Sinks, also the newer setHTMLUnsafe/parseHTMLUnsafe, and the name of one built from strings
+// (e[k] with k = "inner" + "HTML") (WI-005 C-1).
+const HTML_SINK_RE =
+  /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write(ln)?\b|\bcreateContextualFragment\b|\bDOMParser\b|\bsrcdoc\b|\bsetHTMLUnsafe\b|\bparseHTMLUnsafe\b|["'`](inner|outer)?HTML["'`]|["'`](inner|outer)["'`]/;
 /** The only right-hand sides allowed: an icon constant, iconFor(...), or "". */
-const HTML_OK_RE = /^\s*[\w$.\[\]]*\.innerHTML\s*=\s*(ICONS\.\w+|ICONS\[\s*"[\w-]+"\s*\]|iconFor\([\w$.]*\)|"")\s*;?\s*(\/\/.*)?$/;
+const HTML_OK_RE =
+  /^\s*\(?[\w$.\[\]()"-]*\.innerHTML\s*=\s*(ICONS\.\w+|ICONS\[\s*"[\w-]+"\s*\]|iconFor\([^()]*\)|"")\)?\s*[;,]?\s*(\/\/.*)?$|^\s*\w+: \(\w+, \w+\) => \(\w+\.innerHTML = iconFor\([^()]*\)\),$/;
+/** Fixed markup in main.ts, each with why it is safe: [file, start of the trimmed line, reason]. */
+export const HTML_ALLOW = [
+  ["src/main.ts", "b.innerHTML = `<span class=\"tab-icon\">${icon}</span>", "tab strip: fixed markup and icon constants; the name is set with textContent"],
+  ["src/main.ts", "$(\"shortcuts-body\").innerHTML = html;", "Shortcuts: fixed words and key names, no stored data"],
+];
 
 /** files: [{ name, text }]; only NO_HTML_FILES are looked at. */
 export function checkNoHtml(files) {
@@ -441,6 +450,7 @@ export function checkNoHtml(files) {
     text.split(/\r?\n/).forEach((line, i) => {
       if (/^\s*(\/\/|\*)/.test(line) || !HTML_SINK_RE.test(line)) return;
       if (HTML_OK_RE.test(line)) return;
+      if (HTML_ALLOW.some(([f, start]) => f === name && line.trim().startsWith(start))) return;
       failures.push(`html: ${name}:${i + 1}: ${line.trim().slice(0, 100)}; set text with textContent, HTML only from ICONS`);
     });
   }

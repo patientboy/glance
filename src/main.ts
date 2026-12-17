@@ -531,6 +531,8 @@ async function showHome() {
   $("home").classList.remove("hidden");
   appWindow.setTitle("Glance").catch(() => {});
   renderTabs();
+  // A window opened for one machine starts its workspace the first time its home is shown (R-1).
+  if (!ws) startWorkspace();
   ws?.shown();
   if (await appWindow.isFullscreen()) appWindow.setFullscreen(false);
 }
@@ -2305,6 +2307,11 @@ async function boot() {
   if (windowTarget) {
     // A window opened for one machine: straight to its login.
     $("home").classList.add("hidden");
+    // Settings live in the main window only, as before: its menu item is hidden here.
+    for (const e of document.querySelectorAll<HTMLElement>("#app-menu [data-settings]")) {
+      e.classList.add("hidden");
+      e.previousElementSibling?.classList.add("hidden");
+    }
     openLogin(windowTarget);
     return;
   }
@@ -2317,6 +2324,12 @@ async function boot() {
   initBackground();
   initSharing();
   initMacSharing();
+  startWorkspace();
+}
+
+/** The home screen's machines workspace (WI-005): at boot, or on first show in a one-machine window. */
+function startWorkspace() {
+  if (ws) return;
   ws = initWorkspace({
     mobile: plat.mobile,
     discovery: plat.discovery,

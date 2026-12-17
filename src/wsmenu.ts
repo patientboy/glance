@@ -245,10 +245,15 @@ export function initAppMenu(button: HTMLElement, menu: HTMLElement) {
     }
     show(menu, button, { level: 0, fromKeyboard: e.detail === 0, back: button, dynamic: false });
   });
-  // Any item closes it first (its own listeners, data-settings, data-guide and data-ext, act after).
-  menu.addEventListener("click", (e) => {
-    if ((e.target as HTMLElement).closest(".menu-item")) closeMenus(true);
-  });
+  // Any item closes it first, focus back on the button, before the item's own listeners
+  // (data-settings, data-guide, data-ext) run: capture phase, so dialogs return focus there (UX-6).
+  menu.addEventListener(
+    "click",
+    (e) => {
+      if ((e.target as HTMLElement).closest(".menu-item")) closeMenus(true);
+    },
+    true,
+  );
 }
 
 // A press outside every open menu closes them, without moving focus.

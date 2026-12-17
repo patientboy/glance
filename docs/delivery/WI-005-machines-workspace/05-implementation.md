@@ -94,3 +94,48 @@ before the mock, and the relay mock returning null (not WI-005). Saved browser d
 - The Shortcuts "Machines" section is desktop only (phones have no keyboard list).
 - `#ask` options split into `check` (dialog open) and `act` (after close) instead of one
   `submit`, so actions can move focus.
+
+## Review fixes (round 1)
+
+Against `05-code-review.md` (R-1 to R-9), `04-ux-verify.md` (1 to 5) and the "Code review"
+section of `03-security-review.md` (C-1, C-2), on top of `b5acbe6`. Nothing committed.
+
+| Finding | Fix | Checked by |
+|---|---|---|
+| R-1 (blocking) | `main.ts`: `startWorkspace()`; a one-machine window starts the workspace the first time `showHome` runs (`+` or Ctrl+Alt+Shift+T). That window still skips Settings and update checks as before, so its menu hides "Settings…" and the separator before it. | Preview with `?session=…`: login first, no `list_peers` until `+`; then the full list (34 items, sidebar, Open badge), app menu, search, and a second machine connected from it into a second tab |
+| UX verify 1 (blocking) | `wsmenu.ts`: the app menu closes and focuses "Glance menu" in the capture phase, before the item's own listener (`data-settings`, `data-guide`, `data-ext`) | Preview: Settings… then close, focus on `app-menu-btn` |
+| UX verify 2 (blocking) | `style.css`: in `.compact` the status word doesn't shrink (`flex: none`) and the address shrinks and ellipsizes after it; `wsview.ts` also syncs the compact class on `resize` (a `change` wasn't always delivered) | Preview 375 px: 34 rows, no overlap; a long host ellipsized after "Not answering" |
+| UX verify 3 (blocking) | `style.css`: cards `min-height` instead of a fixed height; `.tags` wraps with no max-height or overflow, as in the mockup | Preview: a card with 4 groups and 3 tags shows all 7 |
+| R-2 | `machines.ts` `findExisting(ms, host)` matches the host at any port; `addError` refuses an address machine's host at another port: "{name} is already in your list at port {p}. To use port {q}, change it in Machine settings." Nothing written; credential keys unchanged | Test `add address…`; preview: stored port stays 5901 |
+| R-3 | `storage` events for hosts/groups use `reread()` (this window keeps its scope, filters, sort and view); a `glance.workspace` event is ignored; only machines with no result are probed (`probeAll(false, true)`) | Preview: in Lab, another window's write probes only the new machine and the title stays "Lab" |
+| R-4 | `reload()` probes keys with no result | Preview: port changed to 5902 is probed at once and answers |
+| R-5 | `probeAll` does nothing while the tailnet is loading; saved hosts in 100.64.0.0/10 are left out of the list until it answers (`isTailnetIp`) | Test `add address…` (isTailnetIp cases); preview: at 300 ms only the 2 address machines, 0 probes; the first probe after `list_peers` answered |
+| R-6 | `Store` includes `setItem`/`removeItem`; the no-write test also loads messy hosts, groups and workspace data and runs `merge`/`compute` | Test fails (3 fail) when a write is added to `loadStore`, passes without it |
+| R-7 | Group ids come from the clock (`nextGroupId(gs, now)`), so a deleted id isn't reused; `toggleGroup` reads `glance.hosts` fresh | Test `group create, rename, delete…` |
+| R-8 | `renderList` counts focus inside an item (star, ⋯); when that item leaves, focus and the tab stop go to the item now at its place | Preview: un-starring in Favorites focuses the next favorite |
+| R-9 | `findExisting` also matches a peer's MagicDNS name and name | Test; preview: adding a peer's MagicDNS name focuses the peer, nothing written |
+| UX verify 4 | "Clear all filters" focuses the first machine | Preview |
+| UX verify 5 | Remove no longer announces the count; only the toast is spoken | Read |
+| C-1 | Gate adds `setHTMLUnsafe`, `parseHTMLUnsafe` and quoted `"innerHTML"`/`"inner"`/`"HTML"` names; covers `main.ts` and `settings.ts`, with main.ts's two fixed-markup lines allowlisted with reasons (`HTML_ALLOW`) | Test `workspace modules set HTML only from ICONS` (new cases, all five files) |
+| C-2 | `clean_text` also drops U+200B-200D, U+2060, U+FEFF, U+00AD | `peer_text_cleaned_and_capped` (new case) |
+
+Not changed: R-7's stale-write window beyond the id (writes stay per field); UX verify notes 6-8 (as designed).
+
+### Command results (round 1, Windows)
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | pass |
+| `npm run check:style` | pass (all five files under the HTML gate) |
+| `npm run test:style` | 19 pass, 0 fail |
+| `npm run test:pipeline` | 8 pass, 0 fail |
+| `npm run test:reconnect` | 7 pass, 0 fail |
+| `npm run test:diagnose` | 15 pass, 0 fail |
+| `npm run test:machines` | 18 pass, 0 fail |
+| `npm run build` | pass |
+| `cargo test --lib` | 114 passed, 0 failed |
+| `cargo clippy --all-targets` | 0 errors; 16 lib / 19 test warnings (unchanged; the one in `tailscale.rs` is the old :191) |
+
+Preview: Vite on port 1441 (1431 and 1437 were used by processes I didn't start; left alone),
+made-up machines only; storage for `localhost:1441` was empty before and cleared after; tab
+closed; server stopped; no screenshots saved.
