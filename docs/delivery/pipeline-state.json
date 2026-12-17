@@ -364,7 +364,7 @@
       "id": "WI-004",
       "title": "Connection diagnostics",
       "track": "standard",
-      "stage": "verify",
+      "stage": "release",
       "folder": "WI-004-connection-diagnostics",
       "opened": "2026-12-17T03:20:44",
       "manifest": {
@@ -467,6 +467,11 @@
           "at": "2026-12-17T04:20:47",
           "from": "implement",
           "to": "verify"
+        },
+        {
+          "at": "2026-12-17T04:43:29",
+          "from": "verify",
+          "to": "release"
         }
       ]
     }
